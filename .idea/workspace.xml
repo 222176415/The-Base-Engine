@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="SELECTIVE" />
+  </component>
+  <component name="CMakeProjectFlavorService">
+    <option name="flavorId" value="CMakePlainProjectFlavor" />
+  </component>
+  <component name="CMakeSettings">
+    <configurations />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="52409d26-d34a-49c6-b14c-74b297852b99" name="Changes" comment="" />
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="McpProjectServerCommands">
+    <commands />
+    <urls />
+  </component>
+  <component name="NextEditCompletionFeaturesState">
+    <decayedCancelled>
+      <entry key="MS100" value="1.0000000048274404" />
+      <entry key="MS500" value="1.0302452646550158" />
+      <entry key="S2" value="1.6879725528879608" />
+      <entry key="S5" value="2.303012182688346" />
+      <entry key="S10" value="2.613884963820218" />
+      <entry key="S30" value="2.8636198722205037" />
+      <entry key="S60" value="3.0129502559718104" />
+      <entry key="M2" value="3.7898541560815024" />
+      <entry key="M5" value="7.427086248221102" />
+      <entry key="M10" value="12.596800121950597" />
+      <entry key="M15" value="16.137647417712806" />
+      <entry key="M30" value="22.270083178686598" />
+      <entry key="H1" value="27.8483729225744" />
+      <entry key="H2" value="32.076751767142625" />
+      <entry key="H4" value="34.77533603967408" />
+      <entry key="D1" value="37.420554801482396" />
+      <entry key="W1" value="37.916113032982636" />
+    </decayedCancelled>
+    <decayedSelected>
+      <entry key="MS100" value="0.0" />
+      <entry key="MS500" value="0.0" />
+      <entry key="S2" value="0.0" />
+      <entry key="S5" value="0.0" />
+      <entry key="S10" value="0.0" />
+      <entry key="S30" value="0.0" />
+      <entry key="S60" value="0.0" />
+      <entry key="M2" value="0.0" />
+      <entry key="M5" value="0.0" />
+      <entry key="M10" value="0.0" />
+      <entry key="M15" value="0.0" />
+      <entry key="M30" value="0.0" />
+      <entry key="H1" value="0.0" />
+      <entry key="H2" value="0.0" />
+      <entry key="H4" value="0.0" />
+      <entry key="D1" value="0.0" />
+      <entry key="W1" value="0.0" />
+    </decayedSelected>
+    <decayedShown>
+      <entry key="MS100" value="0.17434295855977222" />
+      <entry key="MS500" value="0.7205641042658144" />
+      <entry key="S2" value="1.4873285136923182" />
+      <entry key="S5" value="2.1730868486897053" />
+      <entry key="S10" value="2.535817832365495" />
+      <entry key="S30" value="2.8340403006995993" />
+      <entry key="S60" value="2.99764939353511" />
+      <entry key="M2" value="3.781952381379888" />
+      <entry key="M5" value="7.422420616729452" />
+      <entry key="M10" value="12.591895262436102" />
+      <entry key="M15" value="16.132911296658584" />
+      <entry key="M30" value="22.266462846706425" />
+      <entry key="H1" value="27.846083755835178" />
+      <entry key="H2" value="32.07545466443601" />
+      <entry key="H4" value="34.77464391305989" />
+      <entry key="D1" value="37.42043284245174" />
+      <entry key="W1" value="37.91609544057328" />
+    </decayedShown>
+  </component>
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "node.js.detected.package.eslint": "true",
+    "node.js.detected.package.tslint": "true",
+    "node.js.selected.package.eslint": "(autodetect)",
+    "node.js.selected.package.tslint": "(autodetect)",
+    "ts.external.directory.path": "C:\\Users\\shasha pro max\\Documents\\GitHub\\The-Base-Engine\\node_modules\\typescript\\lib"
+  }
+}]]></component>
+  <component name="TaskManager">
+    <servers />
+  </component>
+  <component name="UnityProjectConfiguration" hasMinimizedUI="false" />
+</project>

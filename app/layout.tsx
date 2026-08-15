@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "The Base Engine",
-  description: "Next.js app built with Tailwind CSS & shadcn UI",
+  description: "AI Consultant about the company employees",
 };
 
 export default function RootLayout({
