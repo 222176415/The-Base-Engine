@@ -1,17 +1,20 @@
 "use server";
 
 import { DEFAULT_MODEL, getOllamaModel } from "@/lib/ai";
-import { Config, configSchema, explanationsSchema, Result } from "@/lib/types";
-import { sql } from "@vercel/postgres";
+import { Config, Result } from "@/lib/types";
 import { generateText } from "ai";
 import { Pool } from "pg";
+import { z } from "zod";
 
-// Helper to introspect Postgres schema dynamically
+const pool = new Pool({
+    connectionString: process.env.POSTGRES_URL || process.env.DATABASE_URL,
+    ssl: {
+        rejectUnauthorized: false, // Required for Supabase connection
+    },
+});
+
+// 1. Dynamic Database Schema Introspection
 async function getPostgresSchema() {
-    const pool = new Pool({
-        connectionString: process.env.POSTGRES_URL || process.env.DATABASE_URL,
-    });
-
     const query = `
         SELECT
             table_name,
@@ -32,7 +35,6 @@ async function getPostgresSchema() {
         schema[row.table_name][row.column_name] = row.data_type;
     });
 
-    await pool.end();
     return schema;
 }
 
@@ -42,91 +44,150 @@ function formatSchemaForPrompt(
     return Object.entries(schema)
         .map(([tableName, columns]) => {
             const columnsList = Object.entries(columns)
-                .map(([colName, colType]) => `  - ${colName}: ${colType}`)
+                .map(([colName, colType]) => `  - "${colName}" (${colType})`)
                 .join("\n");
-            return `Table: ${tableName}\n${columnsList}`;
+            return `Table: employees.${tableName}\nAvailable Columns:\n${columnsList}`;
         })
         .join("\n\n");
 }
 
-function cleanOutput(text: string) {
+// Robust SQL Stripper to eliminate markdown, extra semicolons, and LLM text commentary
+function cleanSQLOutput(text: string): string {
+    // Extract code block inside markdown standard formatting if present
+    const markdownMatch = text.match(/```(?:sql)?\s*([\s\S]*?)\s*```/i);
+    let cleaned = markdownMatch ? markdownMatch[1] : text;
+
+    cleaned = cleaned.replace(/```/g, "").trim();
+
+    // Extract first SELECT query block up to semicolon if available
+    const selectMatch = cleaned.match(/(SELECT[\s\S]*?;)/i);
+    if (selectMatch) {
+        return selectMatch[1].trim();
+    }
+
+    // Strip trailing conversational narrative line-by-line
+    const lines = cleaned.split("\n");
+    const sqlLines: string[] = [];
+
+    for (const line of lines) {
+        const trimmed = line.trim().toLowerCase();
+        if (
+            trimmed.startsWith("this query") ||
+            trimmed.startsWith("this sql") ||
+            trimmed.startsWith("explanation:") ||
+            trimmed.startsWith("note:")
+        ) {
+            break;
+        }
+        sqlLines.push(line);
+    }
+
+    return sqlLines.join("\n").trim();
+}
+
+function cleanJSONOutput(text: string): string {
     return text
-        .replace(/```json/g, "")
-        .replace(/```sql/g, "")
+        .replace(/```json/gi, "")
         .replace(/```/g, "")
         .trim();
 }
 
-// 1. Generate SQL Query with dynamic model choice
+// 2. Generate SQL Query
 export const generateQuery = async (
     input: string,
     modelName: string = DEFAULT_MODEL
 ) => {
-    "use server";
     try {
         const schema = await getPostgresSchema();
         const schemaContext = formatSchemaForPrompt(schema);
 
-        const { text: sqlQuery } = await generateText({
+        const { text: rawSqlQuery } = await generateText({
             model: getOllamaModel(modelName),
-            system: `You are a SQL (postgres) and data visualization expert. 
-Your job is to write a SELECT query based on the schema.
+            system: `You are a strict SQL (PostgreSQL) generator.
+Your job is to return ONLY a single executable SELECT statement based on the schema provided.
 
 DATABASE SCHEMA:
 ${schemaContext}
 
-Rules:
-- Output strictly raw SQL with no commentary or markdown wrappers.
-- Use ILIKE for text matching where applicable.
-- Return quantitative data suitable for plotting on a chart.`,
+CRITICAL RULES:
+- Always prefix table names with the schema name "employees" (e.g., SELECT * FROM employees.employee).
+- Output ONLY valid raw SQL query ending with a semicolon.
+- CRITICAL: Generate SQL queries STRICTLY based on the provided schema context.
+- NEVER invent, guess, or assume column names (e.g., do not write "employee_id" unless it is explicitly listed in the schema context).
+- Check the exact table and column names in the provided schema before writing the query. Use only column names that are explicitly defined in the schema for that table.
+- DO NOT add commentary, intro, or trailing explanations.
+- Use ILIKE for string matches where applicable.
+- Return quantitative data suitable for charting.`,
             prompt: `Generate SQL for: ${input}`,
         });
 
-        return cleanOutput(sqlQuery);
+        return cleanSQLOutput(rawSqlQuery);
     } catch (e) {
         console.error(`Error generating query with model [${modelName}]:`, e);
         throw new Error("Failed to generate query");
     }
 };
 
+// 3. Execute Read-Only Queries Safely via Read-Only Transaction
 export const runGenerateSQLQuery = async (query: string) => {
-    "use server";
+    const cleanQuery = query.trim();
 
-    const cleanQuery = query.trim().toLowerCase();
-    if (
-        !cleanQuery.startsWith("select") ||
-        /(drop|delete|insert|update|alter|truncate|create|grant|revoke)/i.test(cleanQuery)
-    ) {
-        throw new Error("Only SELECT queries are allowed");
+    if (!cleanQuery.toLowerCase().startsWith("select")) {
+        throw new Error("Only read-only SELECT queries are permitted.");
     }
 
-    const data = await sql.query(query);
-    return data.rows as Result[];
+    const client = await pool.connect();
+
+    try {
+        await client.query("BEGIN READ ONLY;");
+        const data = await client.query(cleanQuery);
+        await client.query("COMMIT;");
+        return data.rows as Result[];
+    } catch (error: any) {
+        await client.query("ROLLBACK;");
+        console.error("Database execution error:", error);
+
+        // Pass Postgres error detail back to client for debugging/retry loop
+        const errorMessage = error?.message || "Query execution failed.";
+        throw new Error(`Database Error: ${errorMessage}`);
+    }finally {
+        client.release();
+    }
 };
 
-// 2. Explain SQL Query with dynamic model choice
+// 4. Explain SQL Query
+const ExplanationSchema = z.object({
+    explanations: z.array(
+        z.object({
+            section: z.string(),
+            explanation: z.string(),
+        })
+    ),
+});
+
 export const explainQuery = async (
     input: string,
     sqlQuery: string,
     modelName: string = DEFAULT_MODEL
 ) => {
-    "use server";
     try {
         const schema = await getPostgresSchema();
         const schemaContext = formatSchemaForPrompt(schema);
 
         const { text } = await generateText({
             model: getOllamaModel(modelName),
-            system: `You are a SQL expert. Output ONLY valid JSON matching this schema:
+            system: `You are a SQL expert explaining query execution steps.
+Output ONLY valid JSON strictly adhering to this structure:
 {
   "explanations": [
-    { "section": "SELECT", "explanation": "..." }
+    { "section": "SELECT", "explanation": "Brief explanation..." }
   ]
 }`,
-            prompt: `Schema:\n${schemaContext}\n\nExplain prompt: "${input}"\nSQL Query: "${sqlQuery}"`,
+            prompt: `Schema:\n${schemaContext}\n\nUser request: "${input}"\nSQL Query: "${sqlQuery}"`,
         });
 
-        return JSON.parse(cleanOutput(text));
+        const parsed = JSON.parse(cleanJSONOutput(text));
+        return ExplanationSchema.parse(parsed);
     } catch (e) {
         console.error(`Error explaining query with model [${modelName}]:`, e);
         return {
@@ -140,19 +201,28 @@ export const explainQuery = async (
     }
 };
 
-// 3. Generate Chart Config with dynamic model choice
+// 5. Generate Chart Config
+const ChartConfigSchema = z.object({
+    description: z.string(),
+    takeaway: z.string(),
+    type: z.enum(["bar", "line", "area", "pie"]),
+    title: z.string(),
+    xKey: z.string(),
+    yKeys: z.array(z.string()),
+    legend: z.boolean(),
+});
+
 export const generateChartConfig = async (
     results: Result[],
     userQuery: string,
     modelName: string = DEFAULT_MODEL
 ) => {
-    "use server";
     try {
         const sampleData = results.slice(0, 5);
 
         const { text } = await generateText({
             model: getOllamaModel(modelName),
-            system: `You are a data visualization expert. Respond ONLY with valid JSON:
+            system: `You are a data visualization expert. Respond ONLY with valid JSON matching this schema:
 {
   "description": "string",
   "takeaway": "string",
@@ -165,14 +235,13 @@ export const generateChartConfig = async (
             prompt: `Data sample: ${JSON.stringify(sampleData)}\nUser query: ${userQuery}`,
         });
 
-        const rawConfig = JSON.parse(cleanOutput(text));
+        const parsed = JSON.parse(cleanJSONOutput(text));
+        const rawConfig = ChartConfigSchema.parse(parsed);
 
         const colors: Record<string, string> = {};
-        if (Array.isArray(rawConfig.yKeys)) {
-            rawConfig.yKeys.forEach((key: string, index: number) => {
-                colors[key] = `hsl(var(--chart-${index + 1}))`;
-            });
-        }
+        rawConfig.yKeys.forEach((key: string, index: number) => {
+            colors[key] = `hsl(var(--chart-${index + 1}))`;
+        });
 
         return { config: { ...rawConfig, colors } };
     } catch (e) {
