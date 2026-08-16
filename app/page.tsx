@@ -1,11 +1,8 @@
-import { Chat } from "@/components/Basic Components/chat";
-import { Button } from "@/components/ui/button";
-import LandingPage from "@/components/Basic Components/Compos/Landing";
+import LandingPage from "@/components/Basic Components/Landing";
+
 
 export default function Home() {
   return (
-
 <LandingPage/>
-
   );
 }
