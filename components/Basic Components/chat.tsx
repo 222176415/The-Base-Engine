@@ -10,7 +10,6 @@ import {
 } from "@/app/route/actions";
 import { Config, Result } from "@/lib/types";
 
-// Shadcn UI Components
 import {
     Sidebar,
     SidebarContent,
@@ -48,7 +47,7 @@ import {
     RotateCcw,
     Sparkles,
     ChevronRight,
-    Terminal,
+    Terminal, Search,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -56,6 +55,7 @@ import { toast } from "sonner";
 import { SuggestedQueries } from "@/components/Basic Components/suggested-queries";
 import { QueryViewer } from "@/components/Basic Components/query-viewer";
 import { Results } from "@/components/Basic Components/results";
+import {ThemeToggle} from "@/components/Basic Components/theme-toggle";
 
 export default function ChatPage() {
     const [activeTab, setActiveTab] = useState<"chat" | "analytics">("chat");
@@ -122,7 +122,7 @@ export default function ChatPage() {
             <Sidebar variant="inset" className="border-r border-border">
                 <SidebarHeader className="h-14 border-b border-border justify-center px-4">
                     <div className="flex items-center gap-2 font-semibold text-sm tracking-wide">
-                        <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
+                        <div className="p-1.5 rounded-lg bg-green-500/10 text-green-500 border border-green-500/20">
                             <Cpu className="w-4 h-4" />
                         </div>
                         <span>THE BASE ENGINE</span>
@@ -142,7 +142,7 @@ export default function ChatPage() {
                                         onClick={() => setActiveTab("chat")}
                                         className="gap-3 rounded-lg"
                                     >
-                                        <MessageSquareText className="w-4 h-4 text-indigo-400" />
+                                        <MessageSquareText className="w-4 h-4 text-green-400" />
                                         <span>AI Database Chat</span>
                                     </SidebarMenuButton>
                                 </SidebarMenuItem>
@@ -178,23 +178,23 @@ export default function ChatPage() {
             {/* 2. Main Content Area */}
             <div className="flex-1 flex flex-col h-full overflow-hidden bg-background">
                 {/* Header Navbar */}
-                <header className="h-14 border-b border-border flex items-center justify-between px-6 bg-card/50 backdrop-blur shrink-0">
+                <header className="h-14 border-b border-border flex items-center justify-between px-6 bg-card/40 backdrop-blur shrink-0">
                     <div className="flex items-center gap-3">
-                        <SidebarTrigger />
-                        <Separator orientation="vertical" className="h-4" />
+                        <SidebarTrigger/>
+                        <Separator className="h-4" orientation="vertical"/>
                         <Breadcrumb>
                             <BreadcrumbList>
                                 <BreadcrumbItem>
-                                    <Link href="/" className="hover:text-foreground text-muted-foreground text-xs font-medium transition">
-                                        Dashboard
+                                    <Link className="hover:text-foreground text-muted-foreground text-xs font-medium transition" href="/">
+                                        HR Portal
                                     </Link>
                                 </BreadcrumbItem>
                                 <BreadcrumbSeparator>
-                                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
+                                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground"/>
                                 </BreadcrumbSeparator>
                                 <BreadcrumbItem>
                                     <BreadcrumbPage className="text-xs font-semibold">
-                                        {activeTab === "chat" ? "AI Database Chat" : "Schema & Analytics"}
+                                        {activeTab === "chat" ? "HR Assistant" : "Workforce Reports"}
                                     </BreadcrumbPage>
                                 </BreadcrumbItem>
                             </BreadcrumbList>
@@ -202,10 +202,12 @@ export default function ChatPage() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <Badge variant="secondary" className="gap-1.5 text-[11px] font-normal py-1 px-2.5">
-                            <Sparkles className="w-3 h-3 text-indigo-400" />
-                            Ollama Assistant
+                        <Badge className="gap-1.5 text-[11px] font-normal py-1 px-2.5 rounded-lg" variant="secondary">
+                            <Sparkles className="w-3 h-3 text-green-500"/>
+                            Smart HR Insights
                         </Badge>
+                        <Separator className="h-auto" orientation="vertical"/>
+                        <ThemeToggle/>
                     </div>
                 </header>
 
@@ -225,10 +227,10 @@ export default function ChatPage() {
                                     <div className="relative flex-1">
                                         <Input
                                             type="text"
-                                            placeholder="Ask a question about your database (e.g., 'Show total salaries by department')..."
+                                            placeholder="Ask anything about your team (e.g., 'What is our current headcount by department?')..."
                                             value={inputValue}
                                             onChange={(e) => setInputValue(e.target.value)}
-                                            className="h-12 bg-card border-border rounded-xl px-4 text-sm text-foreground focus-visible:ring-indigo-500/30 placeholder:text-muted-foreground"
+                                            className="h-12 bg-card border-border rounded-xl px-4 text-sm text-foreground focus-visible:ring-green-500/30 placeholder:text-muted-foreground"
                                         />
                                     </div>
                                     {submitted ? (
@@ -239,18 +241,19 @@ export default function ChatPage() {
                                             className="h-12 px-5 rounded-xl border-border hover:bg-accent gap-2 font-medium"
                                         >
                                             <RotateCcw className="w-4 h-4 text-muted-foreground" />
-                                            New Query
+                                            New Question
                                         </Button>
                                     ) : (
                                         <Button
                                             type="submit"
                                             className="h-12 px-6 rounded-xl bg-primary text-primary-foreground hover:opacity-90 transition font-medium gap-2 shrink-0 shadow-sm"
                                         >
-                                            <span>Run Engine</span>
-                                            <Send className="w-3.5 h-3.5" />
+                                            <span>Ask Assistant</span>
+                                            <Search className="w-3.5 h-3.5"/>
                                         </Button>
                                     )}
                                 </div>
+                       
                             </form>
 
                             {/* Main Content Container */}
@@ -272,11 +275,11 @@ export default function ChatPage() {
 
                                             {loading ? (
                                                 <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-20 flex flex-col items-center justify-center space-y-4 rounded-xl border border-border">
-                                                    <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
+                                                    <Loader2 className="h-8 w-8 animate-spin text-green-400" />
                                                     <p className="text-muted-foreground text-sm font-medium">
                                                         {loadingStep === 1
-                                                            ? "Introspecting Schema & Generating SQL Query..."
-                                                            : "Executing query against PostgreSQL..."}
+                                                            ? "Analyzing company records..."
+                                                            : "Gathering workforce metrics..."}
                                                     </p>
                                                 </div>
                                             ) : results.length === 0 ? (
@@ -303,7 +306,7 @@ export default function ChatPage() {
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                                 <div className="p-6 rounded-2xl bg-card border border-border">
-                                    <div className="flex items-center gap-2 text-indigo-400 mb-2 font-medium text-sm">
+                                    <div className="flex items-center gap-2 text-green-400 mb-2 font-medium text-sm">
                                         <Database className="w-4 h-4" /> Introspection Engine
                                     </div>
                                     <p className="text-2xl font-bold">Active</p>

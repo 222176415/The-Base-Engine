@@ -217,6 +217,21 @@ export const generateChartConfig = async (
     userQuery: string,
     modelName: string = DEFAULT_MODEL
 ) => {
+    if (!results || results.length === 0) {
+        return { config: null };
+    }
+
+    // 2. Performance Guardrail: Skip LLM call if there are no numerical columns to graph
+    const sampleRow = results[0];
+    const keys = Object.keys(sampleRow);
+    const hasNumericValues = keys.some(
+        (key) => typeof sampleRow[key] === "number" || !isNaN(Number(sampleRow[key]))
+    );
+
+    if (!hasNumericValues) {
+        return { config: null };
+    }
+    
     try {
         const sampleData = results.slice(0, 5);
 

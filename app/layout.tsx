@@ -1,21 +1,30 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
-export const metadata: Metadata = {
-    title: "The Base Engine | AI HR Database Consultant",
-    description: "Natural language interface to query, analyze, and visualize workforce data.",
-};
 
+import { ThemeProvider } from "@/components/theme-provider";
+
+export const metadata: Metadata = {
+    title: "The Base Engine | HR Workforce Intelligence",
+    description: "AI Assistant for HR teams to query, analyze, and visualize employee insights.",
+};
 export default function RootLayout({
                                        children,
                                    }: Readonly<{
     children: React.ReactNode;
 }>) {
     return (
-        <html lang="en" className="dark">
+        <html lang="en" suppressHydrationWarning>
+ 
         <body className="antialiased font-sans min-h-screen bg-background text-foreground">
-        {children}
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+      
+                {children}
+
+        </ThemeProvider>
         </body>
         </html>
     );
 }
+
+
