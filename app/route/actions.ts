@@ -1,26 +1,26 @@
 "use server";
 
+import { DEFAULT_MODEL, getOllamaModel } from "@/lib/ai";
 import { Config, configSchema, explanationsSchema, Result } from "@/lib/types";
 import { sql } from "@vercel/postgres";
-import { Pool } from 'pg';
-import { generateText, Output } from "ai";
-import { z } from "zod";
+import { generateText } from "ai";
+import { Pool } from "pg";
 
-// 1. Function to introspect Postgres schema dynamically
+// Helper to introspect Postgres schema dynamically
 async function getPostgresSchema() {
     const pool = new Pool({
         connectionString: process.env.POSTGRES_URL || process.env.DATABASE_URL,
     });
 
     const query = `
-    SELECT 
-      table_name,
-      column_name,
-      data_type
-    FROM information_schema.columns
-    WHERE table_schema = 'employees'
-    ORDER BY table_name, ordinal_position
-  `;
+        SELECT
+            table_name,
+            column_name,
+            data_type
+        FROM information_schema.columns
+        WHERE table_schema = 'employees'
+        ORDER BY table_name, ordinal_position
+    `;
 
     const result = await pool.query(query);
 
@@ -31,51 +31,60 @@ async function getPostgresSchema() {
         }
         schema[row.table_name][row.column_name] = row.data_type;
     });
-console.log("schema results",result)
+
     await pool.end();
     return schema;
 }
 
-function formatSchemaForPrompt(schema: Record<string, Record<string, string>>): string {
+function formatSchemaForPrompt(
+    schema: Record<string, Record<string, string>>
+): string {
     return Object.entries(schema)
         .map(([tableName, columns]) => {
             const columnsList = Object.entries(columns)
                 .map(([colName, colType]) => `  - ${colName}: ${colType}`)
-                .join('\n');
+                .join("\n");
             return `Table: ${tableName}\n${columnsList}`;
         })
-        .join('\n\n');
+        .join("\n\n");
 }
 
-// 2. Generate Query using dynamic schema context
-export const generateQuery = async (input: string) => {
+function cleanOutput(text: string) {
+    return text
+        .replace(/```json/g, "")
+        .replace(/```sql/g, "")
+        .replace(/```/g, "")
+        .trim();
+}
+
+// 1. Generate SQL Query with dynamic model choice
+export const generateQuery = async (
+    input: string,
+    modelName: string = DEFAULT_MODEL
+) => {
     "use server";
     try {
-        // Fetch schema live from the database
         const schema = await getPostgresSchema();
         const schemaContext = formatSchemaForPrompt(schema);
 
         const { text: sqlQuery } = await generateText({
-            model: "openai/gpt-4o", 
+            model: getOllamaModel(modelName),
             system: `You are a SQL (postgres) and data visualization expert. 
-Your job is to help the user write a SQL query to retrieve the data they need based on the live database schema below.
+Your job is to write a SELECT query based on the schema.
 
 DATABASE SCHEMA:
 ${schemaContext}
 
 Rules:
-- Only retrieval (SELECT) queries are allowed.
-- For strings and names, use ILIKE and lower() case matching where appropriate.
-- EVERY QUERY SHOULD RETURN QUANTITATIVE DATA THAT CAN BE PLOTTED ON A CHART (at least two columns or a grouped aggregate count).
-`,
-            prompt: `Generate the query necessary to retrieve the data the user wants: ${input}`,
+- Output strictly raw SQL with no commentary or markdown wrappers.
+- Use ILIKE for text matching where applicable.
+- Return quantitative data suitable for plotting on a chart.`,
+            prompt: `Generate SQL for: ${input}`,
         });
 
-        // Clean markdown code blocks if the model wrapped the SQL output in them
-        const cleanedQuery = sqlQuery.replace(/```sql/g, "").replace(/```/g, "").trim();
-        return cleanedQuery;
+        return cleanOutput(sqlQuery);
     } catch (e) {
-        console.error(e);
+        console.error(`Error generating query with model [${modelName}]:`, e);
         throw new Error("Failed to generate query");
     }
 };
@@ -91,62 +100,83 @@ export const runGenerateSQLQuery = async (query: string) => {
         throw new Error("Only SELECT queries are allowed");
     }
 
-    let data: any;
-    try {
-        data = await sql.query(query);
-    } catch (e: any) {
-        throw e;
-    }
-
+    const data = await sql.query(query);
     return data.rows as Result[];
 };
 
-export const explainQuery = async (input: string, sqlQuery: string) => {
+// 2. Explain SQL Query with dynamic model choice
+export const explainQuery = async (
+    input: string,
+    sqlQuery: string,
+    modelName: string = DEFAULT_MODEL
+) => {
     "use server";
     try {
         const schema = await getPostgresSchema();
         const schemaContext = formatSchemaForPrompt(schema);
 
-        const { output } = await generateText({
-            model: "openai/gpt-4o",
-            output: Output.object({
-                schema: z.object({
-                    explanations: explanationsSchema,
-                }),
-            }),
-            system: `You are a SQL (postgres) expert. Explain the query you wrote using this schema:\n\n${schemaContext}`,
-            prompt: `Explain the SQL query: User Query: ${input} | SQL: ${sqlQuery}`,
+        const { text } = await generateText({
+            model: getOllamaModel(modelName),
+            system: `You are a SQL expert. Output ONLY valid JSON matching this schema:
+{
+  "explanations": [
+    { "section": "SELECT", "explanation": "..." }
+  ]
+}`,
+            prompt: `Schema:\n${schemaContext}\n\nExplain prompt: "${input}"\nSQL Query: "${sqlQuery}"`,
         });
-        return output;
+
+        return JSON.parse(cleanOutput(text));
     } catch (e) {
-        console.error(e);
-        throw new Error("Failed to generate explanation");
+        console.error(`Error explaining query with model [${modelName}]:`, e);
+        return {
+            explanations: [
+                {
+                    section: "Query Execution",
+                    explanation: `Executed query: ${sqlQuery}`,
+                },
+            ],
+        };
     }
 };
 
+// 3. Generate Chart Config with dynamic model choice
 export const generateChartConfig = async (
     results: Result[],
     userQuery: string,
+    modelName: string = DEFAULT_MODEL
 ) => {
     "use server";
     try {
-        const { output: config } = await generateText({
-            model: "openai/gpt-4o",
-            system: `You are a data visualization expert.`,
-            prompt: `Given the data, generate a chart config. Data: ${JSON.stringify(results, null, 2)} | User Query: ${userQuery}`,
-            output: Output.object({
-                schema: configSchema,
-            }),
+        const sampleData = results.slice(0, 5);
+
+        const { text } = await generateText({
+            model: getOllamaModel(modelName),
+            system: `You are a data visualization expert. Respond ONLY with valid JSON:
+{
+  "description": "string",
+  "takeaway": "string",
+  "type": "bar" | "line" | "area" | "pie",
+  "title": "string",
+  "xKey": "string",
+  "yKeys": ["string"],
+  "legend": boolean
+}`,
+            prompt: `Data sample: ${JSON.stringify(sampleData)}\nUser query: ${userQuery}`,
         });
+
+        const rawConfig = JSON.parse(cleanOutput(text));
 
         const colors: Record<string, string> = {};
-        config.yKeys.forEach((key, index) => {
-            colors[key] = `hsl(var(--chart-${index + 1}))`;
-        });
+        if (Array.isArray(rawConfig.yKeys)) {
+            rawConfig.yKeys.forEach((key: string, index: number) => {
+                colors[key] = `hsl(var(--chart-${index + 1}))`;
+            });
+        }
 
-        return { config: { ...config, colors } };
+        return { config: { ...rawConfig, colors } };
     } catch (e) {
-        console.error(e);
+        console.error(`Error generating chart with model [${modelName}]:`, e);
         throw new Error("Failed to generate chart suggestion");
     }
 };
