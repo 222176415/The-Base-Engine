@@ -1,6 +1,5 @@
 import { Moon, Sun, Cpu } from "lucide-react";
-import { DeployButton } from "./deploy-button";
-import { Button } from "./ui/button";
+import { Button } from "../ui/button";
 import { useTheme } from "next-themes";
 
 export const Header = ({ handleClear }: { handleClear: () => void }) => {

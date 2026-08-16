@@ -1,119 +1,229 @@
-'use client';
+"use client";
 
-import React, { useState } from 'react';
-import { useChat } from '@ai-sdk/react';
-import { Send, Bot, User, Database, BarChart3, Layers } from 'lucide-react';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
+import { useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+    generateChartConfig,
+    generateQuery,
+    runGenerateSQLQuery,
+} from "@/app/route/actions";
+import { Config, Result } from "@/lib/types";
+import { Loader2, ArrowLeft, Cpu, MessageSquareText, BarChart3, Database } from "lucide-react";
+import { toast } from "sonner";
+import Link from "next/link";
+import { SuggestedQueries } from "@/components/Basic Components/suggested-queries";
+/*import { Results } from "@/components/results";*/
+import {QueryViewer} from "@/components/Basic Components/query-viewer";
+import {Results} from "@/components/Basic Components/results";
+/*
+import { QueryViewer } from "@/components/query-viewer";
+*/
 
-const mockDepartmentData = [
-    { name: 'Engineering', employees: 42 },
-    { name: 'Product', employees: 15 },
-    { name: 'Design', employees: 10 },
-    { name: 'Operations', employees: 25 },
-    { name: 'Marketing', employees: 18 },
-];
+export default function ChatPage() {
+    const [activeTab, setActiveTab] = useState<"chat" | "analytics">("chat");
+    const [inputValue, setInputValue] = useState("");
+    const [submitted, setSubmitted] = useState(false);
+    const [results, setResults] = useState<Result[]>([]);
+    const [columns, setColumns] = useState<string[]>([]);
+    const [activeQuery, setActiveQuery] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [loadingStep, setLoadingStep] = useState(1);
+    const [chartConfig, setChartConfig] = useState<Config | null>(null);
 
-export default function ChatDashboard() {
-    const { messages, input, handleInputChange, handleSubmit } = useChat();
-    const [activeTab, setActiveTab] = useState<'chat' | 'analytics'>('chat');
+    const handleSubmit = async (suggestion?: string) => {
+        const question = suggestion ?? inputValue;
+        if (inputValue.length === 0 && !suggestion) return;
+        clearExistingData();
+        if (question.trim()) {
+            setSubmitted(true);
+        }
+        setLoading(true);
+        setLoadingStep(1);
+        setActiveQuery("");
+
+        try {
+            const query = await generateQuery(question);
+            if (!query) {
+                toast.error("Failed to generate SQL query.");
+                setLoading(false);
+                return;
+            }
+            setActiveQuery(query);
+            setLoadingStep(2);
+
+            const rows = await runGenerateSQLQuery(query);
+            const cols = rows.length > 0 ? Object.keys(rows[0]) : [];
+            setResults(rows);
+            setColumns(cols);
+            setLoading(false);
+
+            const generation = await generateChartConfig(rows, question);
+            setChartConfig(generation.config);
+        } catch (e: any) {
+            toast.error(e.message || "An error occurred executing your request.");
+            setLoading(false);
+        }
+    };
+
+    const handleSuggestionClick = async (suggestion: string) => {
+        setInputValue(suggestion);
+        setActiveTab("chat");
+        await handleSubmit(suggestion);
+    };
+
+    const clearExistingData = () => {
+        setActiveQuery("");
+        setResults([]);
+        setColumns([]);
+        setChartConfig(null);
+    };
+
+    const handleClear = () => {
+        setSubmitted(false);
+        setInputValue("");
+        clearExistingData();
+    };
 
     return (
         <div className="flex h-screen bg-black text-white overflow-hidden font-sans">
-            {/* Sidebar */}
+            {/* Sidebar Navigation */}
             <aside className="w-72 border-r border-neutral-900 flex flex-col justify-between p-4 bg-neutral-950/50">
                 <div>
-                    <div className="flex items-center gap-2 font-bold text-sm tracking-wider px-2 py-3 mb-6 border-b border-neutral-900">
-                        <Database className="w-4 h-4 text-indigo-400" />
-                        <span>BASE ENGINE // v1.0</span>
+                    {/* Header branding & back link */}
+                    <div className="flex items-center justify-between px-2 py-3 mb-6 border-b border-neutral-900">
+                        <div className="flex items-center gap-2 font-bold text-xs tracking-wider">
+                            <Cpu className="w-4 h-4 text-indigo-400" />
+                            <span>THE BASE ENGINE</span>
+                        </div>
+                        <Link href="/" className="text-neutral-500 hover:text-white transition" title="Return to Landing">
+                            <ArrowLeft className="w-4 h-4" />
+                        </Link>
                     </div>
 
+                    {/* Sidebar Tabs */}
                     <div className="space-y-1">
                         <button
-                            onClick={() => setActiveTab('chat')}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition ${activeTab === 'chat' ? 'bg-neutral-900 text-white font-medium' : 'text-neutral-400 hover:text-white'}`}
+                            onClick={() => setActiveTab("chat")}
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition ${activeTab === "chat" ? "bg-neutral-900 text-white font-medium" : "text-neutral-400 hover:text-white"}`}
                         >
-                            <Bot className="w-4 h-4 text-indigo-400" /> AI Employee Chat
+                            <MessageSquareText className="w-4 h-4 text-indigo-400" /> AI Database Chat
                         </button>
                         <button
-                            onClick={() => setActiveTab('analytics')}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition ${activeTab === 'analytics' ? 'bg-neutral-900 text-white font-medium' : 'text-neutral-400 hover:text-white'}`}
+                            onClick={() => setActiveTab("analytics")}
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition ${activeTab === "analytics" ? "bg-neutral-900 text-white font-medium" : "text-neutral-400 hover:text-white"}`}
                         >
-                            <BarChart3 className="w-4 h-4 text-purple-400" /> Workforce Analytics
+                            <BarChart3 className="w-4 h-4 text-purple-400" /> Schema & Analytics
                         </button>
                     </div>
                 </div>
 
+                {/* Database Connection Indicator Widget */}
                 <div className="p-3 rounded-xl bg-neutral-900/50 border border-neutral-800/60 text-xs text-neutral-400 flex items-center gap-2">
                     <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>Ollama Connected (Llama 3)</span>
+                    <span>Postgres Live Introspection Active</span>
                 </div>
             </aside>
 
-            {/* Main Panel */}
-            <main className="flex-1 flex flex-col justify-between relative bg-black">
-                {activeTab === 'chat' ? (
-                    <>
-                        {/* Chat Feed */}
-                        <div className="flex-1 overflow-y-auto p-6 space-y-6 max-w-4xl mx-auto w-full">
-                            {messages.length === 0 && (
-                                <div className="h-full flex flex-col items-center justify-center text-center text-neutral-500 mt-32">
-                                    <Layers className="w-10 h-10 text-neutral-700 mb-4" />
-                                    <h3 className="text-lg font-medium text-neutral-300">How can I help you analyze your workforce today?</h3>
-                                    <p className="text-sm mt-1 max-w-sm">Try asking: "How many engineers do we have?" or "List senior staff members in New York."</p>
+            {/* Main Dashboard Panel */}
+            <main className="flex-1 flex flex-col justify-between relative bg-black overflow-y-auto">
+                {activeTab === "chat" ? (
+                    <div className="max-w-4xl mx-auto w-full p-8 flex flex-col flex-grow">
+                        {/* Top Input Field Bar */}
+                        <form
+                            onSubmit={async (e) => {
+                                e.preventDefault();
+                                await handleSubmit();
+                            }}
+                            className="mb-6"
+                        >
+                            <div className="flex items-center space-x-3">
+                                <div className="relative flex-grow">
+                                    <input
+                                        type="text"
+                                        placeholder="Ask a question about your database (e.g., 'Show total salaries by department')..."
+                                        value={inputValue}
+                                        onChange={(e) => setInputValue(e.target.value)}
+                                        className="w-full bg-neutral-950 border border-neutral-800 rounded-2xl py-3.5 px-5 text-sm text-white focus:outline-none focus:border-neutral-600 transition placeholder:text-neutral-600 shadow-inner"
+                                    />
                                 </div>
-                            )}
+                                {submitted ? (
+                                    <button
+                                        type="button"
+                                        onClick={handleClear}
+                                        className="px-5 py-3.5 bg-neutral-900 border border-neutral-800 text-sm font-medium rounded-2xl hover:bg-neutral-800 transition"
+                                    >
+                                        New Query
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="submit"
+                                        className="px-6 py-3.5 bg-white text-black font-semibold text-sm rounded-2xl hover:bg-neutral-200 transition shadow-lg shrink-0"
+                                    >
+                                        Run Engine
+                                    </button>
+                                )}
+                            </div>
+                        </form>
 
-                            {messages.map((m) => (
-                                <div key={m.id} className={`flex items-start gap-4 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                                    {m.role === 'assistant' && (
-                                        <div className="w-8 h-8 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center shrink-0">
-                                            <Bot className="w-4 h-4 text-indigo-400" />
-                                        </div>
-                                    )}
-                                    <div className={`p-4 rounded-2xl text-sm max-w-2xl leading-relaxed ${m.role === 'user' ? 'bg-white text-black font-medium' : 'bg-neutral-900/80 border border-neutral-800 text-neutral-200'}`}>
-                                        {m.content}
-                                    </div>
-                                    {m.role === 'user' && (
-                                        <div className="w-8 h-8 rounded-lg bg-neutral-800 flex items-center justify-center shrink-0">
-                                            <User className="w-4 h-4 text-white" />
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
+                        {/* Content Container (Suggestions vs Active Results/SQL Viewer) */}
+                        <div className="flex-grow flex flex-col min-h-[450px]">
+                            <AnimatePresence mode="wait">
+                                {!submitted ? (
+                                    <SuggestedQueries handleSuggestionClick={handleSuggestionClick} />
+                                ) : (
+                                    <motion.div
+                                        key="results"
+                                        initial={{ opacity: 0 }}
+                                        animate={{ opacity: 1 }}
+                                        exit={{ opacity: 0 }}
+                                        className="h-full flex flex-col flex-grow relative"
+                                    >
+                                        {activeQuery.length > 0 && (
+                                            <QueryViewer activeQuery={activeQuery} inputValue={inputValue} />
+                                        )}
 
-                        {/* Input Bar */}
-                        <div className="p-6 border-t border-neutral-900 max-w-4xl mx-auto w-full">
-                            <form onSubmit={handleSubmit} className="relative flex items-center">
-                                <input
-                                    type="text"
-                                    value={input}
-                                    onChange={handleInputChange}
-                                    placeholder="Ask a question about employees, roles, departments..."
-                                    className="w-full bg-neutral-950 border border-neutral-800 rounded-2xl py-4 pl-5 pr-14 text-sm text-white focus:outline-none focus:border-neutral-600 transition placeholder:text-neutral-600 shadow-inner"
-                                />
-                                <button type="submit" className="absolute right-3 p-2 bg-white text-black rounded-xl hover:bg-neutral-200 transition">
-                                    <Send className="w-4 h-4" />
-                                </button>
-                            </form>
+                                        {loading ? (
+                                            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm z-20 flex flex-col items-center justify-center space-y-4 rounded-xl">
+                                                <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
+                                                <p className="text-neutral-400 text-sm font-medium">
+                                                    {loadingStep === 1
+                                                        ? "Introspecting Schema & Generating SQL Query..."
+                                                        : "Executing query against PostgreSQL..."}
+                                                </p>
+                                            </div>
+                                        ) : results.length === 0 ? (
+                                            <div className="flex-grow flex items-center justify-center">
+                                                <p className="text-center text-neutral-500 text-sm">No records found matching criteria.</p>
+                                            </div>
+                                        ) : (
+                                            <Results results={results} chartConfig={chartConfig} columns={columns} />
+                                        )}
+                                    </motion.div>
+                                )}
+                            </AnimatePresence>
                         </div>
-                    </>
+                    </div>
                 ) : (
-                    /* Analytics Tab using Recharts */
-                    <div className="p-10 max-w-5xl mx-auto w-full overflow-y-auto">
-                        <h2 className="text-2xl font-bold tracking-tight mb-2">Workforce Distribution</h2>
-                        <p className="text-sm text-neutral-400 mb-8">Real-time metrics parsed directly from your PostgreSQL employee database tables.</p>
+                    /* Schema & Analytics Tab */
+                    <div className="p-10 max-w-5xl mx-auto w-full">
+                        <h2 className="text-2xl font-bold tracking-tight mb-2">Workforce Analytics & Metadata</h2>
+                        <p className="text-sm text-neutral-400 mb-8">System metrics derived from live PostgreSQL tables.</p>
 
-                        <div className="p-6 rounded-2xl bg-neutral-950 border border-neutral-900 h-[400px]">
-                            <h3 className="text-sm font-medium text-neutral-300 mb-6">Headcount by Department</h3>
-                            <ResponsiveContainer width="100%" height="85%">
-                                <BarChart data={mockDepartmentData}>
-                                    <XAxis dataKey="name" stroke="#525252" fontSize={12} tickLine={false} />
-                                    <YAxis stroke="#525252" fontSize={12} tickLine={false} />
-                                    <Tooltip contentStyle={{ backgroundColor: '#0a0a0a', borderColor: '#262626', borderRadius: '8px' }} />
-                                    <Bar dataKey="employees" fill="#818cf8" radius={[4, 4, 0, 0]} />
-                                </BarChart>
-                            </ResponsiveContainer>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                            <div className="p-6 rounded-2xl bg-neutral-950 border border-neutral-900">
+                                <div className="flex items-center gap-2 text-indigo-400 mb-2 font-medium text-sm">
+                                    <Database className="w-4 h-4" /> Introspection Engine
+                                </div>
+                                <p className="text-2xl font-bold">Active</p>
+                                <p className="text-xs text-neutral-500 mt-1">Schema mapped dynamically via information_schema.</p>
+                            </div>
+                            <div className="p-6 rounded-2xl bg-neutral-950 border border-neutral-900">
+                                <div className="flex items-center gap-2 text-purple-400 mb-2 font-medium text-sm">
+                                    <BarChart3 className="w-4 h-4" /> Visualizer status
+                                </div>
+                                <p className="text-2xl font-bold">Ready</p>
+                                <p className="text-xs text-neutral-500 mt-1">Automatic chart configuration generation enabled.</p>
+                            </div>
                         </div>
                     </div>
                 )}
