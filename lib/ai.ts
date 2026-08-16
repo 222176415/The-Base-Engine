@@ -6,7 +6,7 @@ export const ollama = createOllama({
 });
 
 // 2. Export default model fallback
-export const DEFAULT_MODEL = process.env.DEFAULT_OLLAMA_MODEL || "llama3.2:3b-instruct-q4_K_M";
+export const DEFAULT_MODEL = process.env.DEFAULT_OLLAMA_MODEL || "qwen2.5-coder:7b";
 
 // 3. Helper to get an Ollama model instance on the fly
 export const getOllamaModel = (modelName?: string) => {

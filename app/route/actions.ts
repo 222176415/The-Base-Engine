@@ -249,3 +249,45 @@ export const generateChartConfig = async (
         throw new Error("Failed to generate chart suggestion");
     }
 };
+
+export const generateQueryWithRetry = async (
+    input: string,
+    modelName: string = DEFAULT_MODEL,
+    maxRetries: number = 2
+) => {
+    let currentQuery = await generateQuery(input, modelName);
+
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+        try {
+            // Attempt query execution
+            const rows = await runGenerateSQLQuery(currentQuery);
+            return { query: currentQuery, rows };
+        } catch (error: any) {
+            console.warn(`Attempt ${attempt + 1} failed with error: ${error.message}. Retrying...`);
+
+            // Re-prompt LLM with the database error context
+            const schema = await getPostgresSchema();
+            const schemaContext = formatSchemaForPrompt(schema);
+
+            const { text: revisedQuery } = await generateText({
+                model: getOllamaModel(modelName),
+                system: `You are a SQL fixer. The previous SQL query failed with a Postgres database error.
+Correct the query strictly using the valid column names from the schema below.
+
+DATABASE SCHEMA:
+${schemaContext}`,
+                prompt: `User request: ${input}
+Failed SQL: ${currentQuery}
+Postgres Error: ${error.message}
+
+Return ONLY the corrected raw SQL query.`,
+            });
+
+            currentQuery = cleanSQLOutput(revisedQuery);
+        }
+    }
+
+    // Final attempt execution
+    const rows = await runGenerateSQLQuery(currentQuery);
+    return { query: currentQuery, rows };
+};

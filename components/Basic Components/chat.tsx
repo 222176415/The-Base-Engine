@@ -2,22 +2,60 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import Link from "next/link";
 import {
     generateChartConfig,
-    generateQuery,
+    generateQuery, generateQueryWithRetry,
     runGenerateSQLQuery,
 } from "@/app/route/actions";
 import { Config, Result } from "@/lib/types";
-import { Loader2, ArrowLeft, Cpu, MessageSquareText, BarChart3, Database } from "lucide-react";
+
+// Shadcn UI Components
+import {
+    Sidebar,
+    SidebarContent,
+    SidebarFooter,
+    SidebarGroup,
+    SidebarGroupContent,
+    SidebarGroupLabel,
+    SidebarHeader,
+    SidebarMenu,
+    SidebarMenuButton,
+    SidebarMenuItem,
+    SidebarTrigger,
+    SidebarRail,
+} from "@/components/ui/sidebar";
+import {
+    Breadcrumb,
+    BreadcrumbItem,
+    BreadcrumbList,
+    BreadcrumbPage,
+    BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
+import { Separator } from "@/components/ui/separator";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+
+// Lucide Icons
+import {
+    Loader2,
+    Cpu,
+    MessageSquareText,
+    BarChart3,
+    Database,
+    Send,
+    RotateCcw,
+    Sparkles,
+    ChevronRight,
+    Terminal,
+} from "lucide-react";
 import { toast } from "sonner";
-import Link from "next/link";
+
+// Custom Components
 import { SuggestedQueries } from "@/components/Basic Components/suggested-queries";
-/*import { Results } from "@/components/results";*/
-import {QueryViewer} from "@/components/Basic Components/query-viewer";
-import {Results} from "@/components/Basic Components/results";
-/*
-import { QueryViewer } from "@/components/query-viewer";
-*/
+import { QueryViewer } from "@/components/Basic Components/query-viewer";
+import { Results } from "@/components/Basic Components/results";
 
 export default function ChatPage() {
     const [activeTab, setActiveTab] = useState<"chat" | "analytics">("chat");
@@ -42,29 +80,23 @@ export default function ChatPage() {
         setActiveQuery("");
 
         try {
-            const query = await generateQuery(question);
-            if (!query) {
-                toast.error("Failed to generate SQL query.");
-                setLoading(false);
-                return;
-            }
-            setActiveQuery(query);
-            setLoadingStep(2);
+            // Replaces separate generateQuery & runGenerateSQLQuery calls
+            const { query, rows } = await generateQueryWithRetry(question);
 
-            const rows = await runGenerateSQLQuery(query);
+            setActiveQuery(query);
             const cols = rows.length > 0 ? Object.keys(rows[0]) : [];
             setResults(rows);
             setColumns(cols);
-            setLoading(false);
 
+            // Generate chart configuration
             const generation = await generateChartConfig(rows, question);
             setChartConfig(generation.config);
         } catch (e: any) {
             toast.error(e.message || "An error occurred executing your request.");
+        } finally {
             setLoading(false);
         }
     };
-
     const handleSuggestionClick = async (suggestion: string) => {
         setInputValue(suggestion);
         setActiveTab("chat");
@@ -85,149 +117,210 @@ export default function ChatPage() {
     };
 
     return (
-        <div className="flex h-screen bg-black text-white overflow-hidden font-sans">
-            {/* Sidebar Navigation */}
-            <aside className="w-72 border-r border-neutral-900 flex flex-col justify-between p-4 bg-neutral-950/50">
-                <div>
-                    {/* Header branding & back link */}
-                    <div className="flex items-center justify-between px-2 py-3 mb-6 border-b border-neutral-900">
-                        <div className="flex items-center gap-2 font-bold text-xs tracking-wider">
-                            <Cpu className="w-4 h-4 text-indigo-400" />
-                            <span>THE BASE ENGINE</span>
+        <div className="flex h-screen w-full bg-background text-foreground overflow-hidden">
+            {/* 1. Shadcn Sidebar Navigation */}
+            <Sidebar variant="inset" className="border-r border-border">
+                <SidebarHeader className="h-14 border-b border-border justify-center px-4">
+                    <div className="flex items-center gap-2 font-semibold text-sm tracking-wide">
+                        <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
+                            <Cpu className="w-4 h-4" />
                         </div>
-                        <Link href="/" className="text-neutral-500 hover:text-white transition" title="Return to Landing">
-                            <ArrowLeft className="w-4 h-4" />
-                        </Link>
+                        <span>THE BASE ENGINE</span>
                     </div>
+                </SidebarHeader>
 
-                    {/* Sidebar Tabs */}
-                    <div className="space-y-1">
-                        <button
-                            onClick={() => setActiveTab("chat")}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition ${activeTab === "chat" ? "bg-neutral-900 text-white font-medium" : "text-neutral-400 hover:text-white"}`}
-                        >
-                            <MessageSquareText className="w-4 h-4 text-indigo-400" /> AI Database Chat
-                        </button>
-                        <button
-                            onClick={() => setActiveTab("analytics")}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition ${activeTab === "analytics" ? "bg-neutral-900 text-white font-medium" : "text-neutral-400 hover:text-white"}`}
-                        >
-                            <BarChart3 className="w-4 h-4 text-purple-400" /> Schema & Analytics
-                        </button>
-                    </div>
-                </div>
-
-                {/* Database Connection Indicator Widget */}
-                <div className="p-3 rounded-xl bg-neutral-900/50 border border-neutral-800/60 text-xs text-neutral-400 flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>Postgres Live Introspection Active</span>
-                </div>
-            </aside>
-
-            {/* Main Dashboard Panel */}
-            <main className="flex-1 flex flex-col justify-between relative bg-black overflow-y-auto">
-                {activeTab === "chat" ? (
-                    <div className="max-w-4xl mx-auto w-full p-8 flex flex-col flex-grow">
-                        {/* Top Input Field Bar */}
-                        <form
-                            onSubmit={async (e) => {
-                                e.preventDefault();
-                                await handleSubmit();
-                            }}
-                            className="mb-6"
-                        >
-                            <div className="flex items-center space-x-3">
-                                <div className="relative flex-grow">
-                                    <input
-                                        type="text"
-                                        placeholder="Ask a question about your database (e.g., 'Show total salaries by department')..."
-                                        value={inputValue}
-                                        onChange={(e) => setInputValue(e.target.value)}
-                                        className="w-full bg-neutral-950 border border-neutral-800 rounded-2xl py-3.5 px-5 text-sm text-white focus:outline-none focus:border-neutral-600 transition placeholder:text-neutral-600 shadow-inner"
-                                    />
-                                </div>
-                                {submitted ? (
-                                    <button
-                                        type="button"
-                                        onClick={handleClear}
-                                        className="px-5 py-3.5 bg-neutral-900 border border-neutral-800 text-sm font-medium rounded-2xl hover:bg-neutral-800 transition"
+                <SidebarContent>
+                    <SidebarGroup>
+                        <SidebarGroupLabel className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                            Navigation
+                        </SidebarGroupLabel>
+                        <SidebarGroupContent className="pt-1">
+                            <SidebarMenu>
+                                <SidebarMenuItem>
+                                    <SidebarMenuButton
+                                        isActive={activeTab === "chat"}
+                                        onClick={() => setActiveTab("chat")}
+                                        className="gap-3 rounded-lg"
                                     >
-                                        New Query
-                                    </button>
-                                ) : (
-                                    <button
-                                        type="submit"
-                                        className="px-6 py-3.5 bg-white text-black font-semibold text-sm rounded-2xl hover:bg-neutral-200 transition shadow-lg shrink-0"
+                                        <MessageSquareText className="w-4 h-4 text-indigo-400" />
+                                        <span>AI Database Chat</span>
+                                    </SidebarMenuButton>
+                                </SidebarMenuItem>
+                                <SidebarMenuItem>
+                                    <SidebarMenuButton
+                                        isActive={activeTab === "analytics"}
+                                        onClick={() => setActiveTab("analytics")}
+                                        className="gap-3 rounded-lg"
                                     >
-                                        Run Engine
-                                    </button>
-                                )}
-                            </div>
-                        </form>
+                                        <BarChart3 className="w-4 h-4 text-purple-400" />
+                                        <span>Schema & Analytics</span>
+                                    </SidebarMenuButton>
+                                </SidebarMenuItem>
+                            </SidebarMenu>
+                        </SidebarGroupContent>
+                    </SidebarGroup>
+                </SidebarContent>
 
-                        {/* Content Container (Suggestions vs Active Results/SQL Viewer) */}
-                        <div className="flex-grow flex flex-col min-h-[450px]">
-                            <AnimatePresence mode="wait">
-                                {!submitted ? (
-                                    <SuggestedQueries handleSuggestionClick={handleSuggestionClick} />
-                                ) : (
-                                    <motion.div
-                                        key="results"
-                                        initial={{ opacity: 0 }}
-                                        animate={{ opacity: 1 }}
-                                        exit={{ opacity: 0 }}
-                                        className="h-full flex flex-col flex-grow relative"
-                                    >
-                                        {activeQuery.length > 0 && (
-                                            <QueryViewer activeQuery={activeQuery} inputValue={inputValue} />
-                                        )}
-
-                                        {loading ? (
-                                            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm z-20 flex flex-col items-center justify-center space-y-4 rounded-xl">
-                                                <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
-                                                <p className="text-neutral-400 text-sm font-medium">
-                                                    {loadingStep === 1
-                                                        ? "Introspecting Schema & Generating SQL Query..."
-                                                        : "Executing query against PostgreSQL..."}
-                                                </p>
-                                            </div>
-                                        ) : results.length === 0 ? (
-                                            <div className="flex-grow flex items-center justify-center">
-                                                <p className="text-center text-neutral-500 text-sm">No records found matching criteria.</p>
-                                            </div>
-                                        ) : (
-                                            <Results results={results} chartConfig={chartConfig} columns={columns} />
-                                        )}
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
+                <SidebarFooter className="p-3 border-t border-border">
+                    <div className="p-3 rounded-xl bg-card border border-border text-xs text-muted-foreground flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                            <span className="font-medium text-xs">Postgres Live</span>
                         </div>
+                        <Badge variant="outline" className="text-[10px] font-mono border-border">
+                            Connected
+                        </Badge>
                     </div>
-                ) : (
-                    /* Schema & Analytics Tab */
-                    <div className="p-10 max-w-5xl mx-auto w-full">
-                        <h2 className="text-2xl font-bold tracking-tight mb-2">Workforce Analytics & Metadata</h2>
-                        <p className="text-sm text-neutral-400 mb-8">System metrics derived from live PostgreSQL tables.</p>
+                </SidebarFooter>
+                <SidebarRail />
+            </Sidebar>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-                            <div className="p-6 rounded-2xl bg-neutral-950 border border-neutral-900">
-                                <div className="flex items-center gap-2 text-indigo-400 mb-2 font-medium text-sm">
-                                    <Database className="w-4 h-4" /> Introspection Engine
+            {/* 2. Main Content Area */}
+            <div className="flex-1 flex flex-col h-full overflow-hidden bg-background">
+                {/* Header Navbar */}
+                <header className="h-14 border-b border-border flex items-center justify-between px-6 bg-card/50 backdrop-blur shrink-0">
+                    <div className="flex items-center gap-3">
+                        <SidebarTrigger />
+                        <Separator orientation="vertical" className="h-4" />
+                        <Breadcrumb>
+                            <BreadcrumbList>
+                                <BreadcrumbItem>
+                                    <Link href="/" className="hover:text-foreground text-muted-foreground text-xs font-medium transition">
+                                        Dashboard
+                                    </Link>
+                                </BreadcrumbItem>
+                                <BreadcrumbSeparator>
+                                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
+                                </BreadcrumbSeparator>
+                                <BreadcrumbItem>
+                                    <BreadcrumbPage className="text-xs font-semibold">
+                                        {activeTab === "chat" ? "AI Database Chat" : "Schema & Analytics"}
+                                    </BreadcrumbPage>
+                                </BreadcrumbItem>
+                            </BreadcrumbList>
+                        </Breadcrumb>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <Badge variant="secondary" className="gap-1.5 text-[11px] font-normal py-1 px-2.5">
+                            <Sparkles className="w-3 h-3 text-indigo-400" />
+                            Ollama Assistant
+                        </Badge>
+                    </div>
+                </header>
+
+                {/* Main Content Body */}
+                <main className="flex-1 overflow-y-auto p-6 md:p-8">
+                    {activeTab === "chat" ? (
+                        <div className="max-w-4xl mx-auto w-full flex flex-col h-full">
+                            {/* Input Query Bar */}
+                            <form
+                                onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    await handleSubmit();
+                                }}
+                                className="mb-6"
+                            >
+                                <div className="flex items-center gap-3">
+                                    <div className="relative flex-1">
+                                        <Input
+                                            type="text"
+                                            placeholder="Ask a question about your database (e.g., 'Show total salaries by department')..."
+                                            value={inputValue}
+                                            onChange={(e) => setInputValue(e.target.value)}
+                                            className="h-12 bg-card border-border rounded-xl px-4 text-sm text-foreground focus-visible:ring-indigo-500/30 placeholder:text-muted-foreground"
+                                        />
+                                    </div>
+                                    {submitted ? (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            onClick={handleClear}
+                                            className="h-12 px-5 rounded-xl border-border hover:bg-accent gap-2 font-medium"
+                                        >
+                                            <RotateCcw className="w-4 h-4 text-muted-foreground" />
+                                            New Query
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            type="submit"
+                                            className="h-12 px-6 rounded-xl bg-primary text-primary-foreground hover:opacity-90 transition font-medium gap-2 shrink-0 shadow-sm"
+                                        >
+                                            <span>Run Engine</span>
+                                            <Send className="w-3.5 h-3.5" />
+                                        </Button>
+                                    )}
                                 </div>
-                                <p className="text-2xl font-bold">Active</p>
-                                <p className="text-xs text-neutral-500 mt-1">Schema mapped dynamically via information_schema.</p>
-                            </div>
-                            <div className="p-6 rounded-2xl bg-neutral-950 border border-neutral-900">
-                                <div className="flex items-center gap-2 text-purple-400 mb-2 font-medium text-sm">
-                                    <BarChart3 className="w-4 h-4" /> Visualizer status
-                                </div>
-                                <p className="text-2xl font-bold">Ready</p>
-                                <p className="text-xs text-neutral-500 mt-1">Automatic chart configuration generation enabled.</p>
+                            </form>
+
+                            {/* Main Content Container */}
+                            <div className="flex-1 flex flex-col min-h-[450px]">
+                                <AnimatePresence mode="wait">
+                                    {!submitted ? (
+                                        <SuggestedQueries handleSuggestionClick={handleSuggestionClick} />
+                                    ) : (
+                                        <motion.div
+                                            key="results"
+                                            initial={{ opacity: 0 }}
+                                            animate={{ opacity: 1 }}
+                                            exit={{ opacity: 0 }}
+                                            className="h-full flex flex-col flex-1 relative"
+                                        >
+                                            {activeQuery.length > 0 && (
+                                                <QueryViewer activeQuery={activeQuery} inputValue={inputValue} />
+                                            )}
+
+                                            {loading ? (
+                                                <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-20 flex flex-col items-center justify-center space-y-4 rounded-xl border border-border">
+                                                    <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
+                                                    <p className="text-muted-foreground text-sm font-medium">
+                                                        {loadingStep === 1
+                                                            ? "Introspecting Schema & Generating SQL Query..."
+                                                            : "Executing query against PostgreSQL..."}
+                                                    </p>
+                                                </div>
+                                            ) : results.length === 0 ? (
+                                                <div className="flex-1 flex items-center justify-center border border-dashed border-border rounded-2xl p-8">
+                                                    <p className="text-center text-muted-foreground text-sm">
+                                                        No records found matching criteria.
+                                                    </p>
+                                                </div>
+                                            ) : (
+                                                <Results results={results} chartConfig={chartConfig} columns={columns} />
+                                            )}
+                                        </motion.div>
+                                    )}
+                                </AnimatePresence>
                             </div>
                         </div>
-                    </div>
-                )}
-            </main>
+                    ) : (
+                        /* Schema & Analytics Tab */
+                        <div className="max-w-5xl mx-auto w-full">
+                            <div className="mb-8">
+                                <h2 className="text-2xl font-semibold tracking-tight">Workforce Analytics & Metadata</h2>
+                                <p className="text-sm text-muted-foreground mt-1">System metrics derived from live PostgreSQL tables.</p>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                                <div className="p-6 rounded-2xl bg-card border border-border">
+                                    <div className="flex items-center gap-2 text-indigo-400 mb-2 font-medium text-sm">
+                                        <Database className="w-4 h-4" /> Introspection Engine
+                                    </div>
+                                    <p className="text-2xl font-bold">Active</p>
+                                    <p className="text-xs text-muted-foreground mt-1">Schema mapped dynamically via information_schema.</p>
+                                </div>
+                                <div className="p-6 rounded-2xl bg-card border border-border">
+                                    <div className="flex items-center gap-2 text-purple-400 mb-2 font-medium text-sm">
+                                        <Terminal className="w-4 h-4" /> Visualizer Status
+                                    </div>
+                                    <p className="text-2xl font-bold">Ready</p>
+                                    <p className="text-xs text-muted-foreground mt-1">Automatic chart configuration generation enabled.</p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </main>
+            </div>
         </div>
     );
 }
