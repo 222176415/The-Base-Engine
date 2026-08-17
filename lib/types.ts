@@ -29,9 +29,9 @@ export const configSchema = z
         title: z.string(),
         xKey: z.string().describe("Key for x-axis or category"),
         yKeys: z.array(z.string()).describe("Key(s) for y-axis values (quantitative)"),
-        multipleLines: z.boolean().nullable(),
-        measurementColumn: z.string().nullable(),
-        lineCategories: z.array(z.string()).nullable(),
+        multipleLines: z.boolean().nullable().optional(),
+        measurementColumn: z.string().nullable().optional(),
+        lineCategories: z.array(z.string()).nullable().optional(),
         colors: z.record(z.string(), z.string()).nullable(),
         legend: z.boolean(),
     })

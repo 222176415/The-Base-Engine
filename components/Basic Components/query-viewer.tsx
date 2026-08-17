@@ -3,7 +3,7 @@ import { useState } from "react";
 import { explainQuery } from "@/app/route/actions";
 import { QueryExplanation } from "@/lib/types";
 import { CircleHelp, Loader2, Code2 } from "lucide-react";
-import { Button } from "@base-ui/react";
+import { Button } from "../ui/button";
 
 export const QueryViewer = ({
                                 activeQuery,

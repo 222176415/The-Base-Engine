@@ -2,7 +2,8 @@
 
 import { DEFAULT_MODEL, getOllamaModel } from "@/lib/ai";
 import { Config, Result } from "@/lib/types";
-import { generateText } from "ai";
+import { generateText, streamText } from "ai";
+import { createStreamableValue } from "@ai-sdk/rsc";
 import { Pool } from "pg";
 import { z } from "zod";
 
@@ -272,7 +273,7 @@ export const generateQueryWithRetry = async (
 ) => {
     let currentQuery = await generateQuery(input, modelName);
 
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
+for (let attempt = 0; attempt < maxRetries; attempt++) {
         try {
             // Attempt query execution
             const rows = await runGenerateSQLQuery(currentQuery);
@@ -286,16 +287,23 @@ export const generateQueryWithRetry = async (
 
             const { text: revisedQuery } = await generateText({
                 model: getOllamaModel(modelName),
-                system: `You are a SQL fixer. The previous SQL query failed with a Postgres database error.
-Correct the query strictly using the valid column names from the schema below.
+                system: `You are a strict PostgreSQL query fixer.
+Your job is to fix the SQL query to eliminate execution errors while adhering strictly to the database schema.
 
 DATABASE SCHEMA:
-${schemaContext}`,
-                prompt: `User request: ${input}
-Failed SQL: ${currentQuery}
-Postgres Error: ${error.message}
+${schemaContext}
 
-Return ONLY the corrected raw SQL query.`,
+CRITICAL RULES FOR RECOVERY:
+- NEVER hallucinate, guess, or shorten table or column names (e.g., do NOT assume "dept_id" exists if the schema specifies "department_id").
+- ALWAYS double-check every table name and column against the provided DATABASE SCHEMA before including it in the query.
+- Table names MUST be explicitly prefixed with the schema name "employees" (e.g., employees.employee).
+- Perform JOINs ONLY on valid existing foreign keys explicitly listed in the schema.
+- Output ONLY the single executable SQL query ending with a semicolon. Do NOT include markdown code fences (\`\`\`), intro, or conversational explanations.`,
+                prompt: `User request: ${input}
+Failed SQL Query: ${currentQuery}
+Postgres Error Message: ${error.message}
+
+Return ONLY the fully corrected raw SQL query:`,
             });
 
             currentQuery = cleanSQLOutput(revisedQuery);
@@ -305,4 +313,37 @@ Return ONLY the corrected raw SQL query.`,
     // Final attempt execution
     const rows = await runGenerateSQLQuery(currentQuery);
     return { query: currentQuery, rows };
+};
+
+export const streamExplanation = async (
+    userQuery: string,
+    results: Result[],
+    modelName: string = DEFAULT_MODEL
+) => {
+    try {
+        const stream = createStreamableValue("");
+
+        (async () => {
+            const { textStream } = await streamText({
+                model: getOllamaModel(modelName),
+                system: `You are an HR and workforce analysis expert.
+Your job is to provide a brief, professional, and friendly summary of the query results for a non-technical user.
+Do not discuss technical SQL database details, table names, columns, or query details.
+Make sure All Amounts or values with currency you show them in Rands.
+Focus on the key takeaways, insights, or simple facts from the data (e.g., total count, highest salaries, department breakdowns, date comparisons).
+Keep your response short (2-4 sentences max).`,
+                prompt: `User question: "${userQuery}"\n\nDatabase Results (first 10 records shown below):\n${JSON.stringify(results.slice(0, 10))}\n\nProvide a brief summary and main insights:`,
+            });
+
+            for await (const delta of textStream) {
+                stream.update(delta);
+            }
+            stream.done();
+        })();
+
+        return { output: stream.value };
+    } catch (e) {
+        console.error("Error streaming explanation:", e);
+        throw new Error("Failed to stream explanation");
+    }
 };

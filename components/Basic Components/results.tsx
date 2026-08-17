@@ -44,7 +44,7 @@ export const Results = ({
     return (
         <div className="flex-grow flex flex-col pt-4">
             <Tabs defaultValue="table" className="w-full flex-grow flex flex-col">
-                <TabsList className="grid w-full grid-cols-2 bg-neutral-900 text-neutral-400">
+                <TabsList className="grid w-full grid-cols-2 bg-neutral-100 text-neutral-900 dark:bg-neutral-900 dark:text-neutral-400">
                     <TabsTrigger value="table">Table View</TabsTrigger>
                     <TabsTrigger
                         value="charts"
@@ -56,25 +56,25 @@ export const Results = ({
                 <TabsContent value="table" className="flex-grow overflow-auto max-h-[400px] mt-4">
                     <div className="relative border border-neutral-800 rounded-xl overflow-hidden">
                         <Table className="min-w-full divide-y divide-neutral-800">
-                            <TableHeader className="bg-neutral-900 sticky top-0">
+                            <TableHeader className="dark:bg-neutral-900 sticky top-0">
                                 <TableRow className="border-neutral-800 hover:bg-transparent">
                                     {columns.map((column, index) => (
                                         <TableHead
                                             key={index}
-                                            className="px-6 py-3 text-left text-xs font-semibold text-neutral-400 uppercase tracking-wider"
+                                            className="px-6 py-3 text-left text-xs font-semibold text-neutral-900 dark:text-neutral-100 uppercase tracking-wider"
                                         >
                                             {formatColumnTitle(column)}
                                         </TableHead>
                                     ))}
                                 </TableRow>
                             </TableHeader>
-                            <TableBody className="divide-y divide-neutral-800 bg-neutral-950">
+                            <TableBody className="divide-y divide-neutral-800 dark:bg-neutral-950 bg-neutral-100 text-neutral-900 dark:text-neutral-200">
                                 {results.map((row, index) => (
-                                    <TableRow key={index} className="border-neutral-800 hover:bg-neutral-900/50">
+                                    <TableRow key={index} className="border-neutral-800 hover:bg-neutral-900/50 dark:hover:bg-neutral-900/50">
                                         {columns.map((column, cellIndex) => (
                                             <TableCell
                                                 key={cellIndex}
-                                                className="px-6 py-4 whitespace-nowrap text-sm text-neutral-200"
+                                                className="px-6 py-4 whitespace-nowrap text-sm "
                                             >
                                                 {formatCellValue(column, row[column])}
                                             </TableCell>

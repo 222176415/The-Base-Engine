@@ -15,6 +15,7 @@
     "@ai-sdk/google": "^4.0.24",
     "@ai-sdk/openai": "^4.0.42",
     "@ai-sdk/react": "^4.0.69",
+    "@ai-sdk/rsc": "^3.0.66",
     "@base-ui/react": "^1.6.0",
     "@remixicon/react": "^4.9.0",
     "@vercel/postgres": "^0.10.0",

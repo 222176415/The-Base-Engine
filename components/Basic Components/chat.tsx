@@ -7,7 +7,9 @@ import {
     generateChartConfig,
     generateQuery, generateQueryWithRetry,
     runGenerateSQLQuery,
+    streamExplanation,
 } from "@/app/route/actions";
+import { readStreamableValue } from "@ai-sdk/rsc";
 import { Config, Result } from "@/lib/types";
 
 import {
@@ -47,7 +49,7 @@ import {
     RotateCcw,
     Sparkles,
     ChevronRight,
-    Terminal, Search,
+    Terminal, Search, User, CircleUserRound,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -67,6 +69,8 @@ export default function ChatPage() {
     const [loading, setLoading] = useState(false);
     const [loadingStep, setLoadingStep] = useState(1);
     const [chartConfig, setChartConfig] = useState<Config | null>(null);
+    const [explanation, setExplanation] = useState<string>("");
+    const [isExplaining, setIsExplaining] = useState(false);
 
     const handleSubmit = async (suggestion?: string) => {
         const question = suggestion ?? inputValue;
@@ -91,6 +95,19 @@ export default function ChatPage() {
             // Generate chart configuration
             const generation = await generateChartConfig(rows, question);
             setChartConfig(generation.config);
+
+            // Turn off loading once results are fetched so table/charts display
+            setLoading(false);
+
+            // Stream brief summary/explanation
+            if (rows.length > 0) {
+                setIsExplaining(true);
+                const { output } = await streamExplanation(question, rows);
+                for await (const delta of readStreamableValue(output)) {
+                    setExplanation((prev) => prev + delta);
+                }
+                setIsExplaining(false);
+            }
         } catch (e: any) {
             toast.error(e.message || "An error occurred executing your request.");
         } finally {
@@ -108,6 +125,8 @@ export default function ChatPage() {
         setResults([]);
         setColumns([]);
         setChartConfig(null);
+        setExplanation("");
+        setIsExplaining(false);
     };
 
     const handleClear = () => {
@@ -118,7 +137,7 @@ export default function ChatPage() {
 
     return (
         <div className="flex h-screen w-full bg-background text-foreground overflow-hidden">
-            {/* 1. Shadcn Sidebar Navigation */}
+    
             <Sidebar variant="inset" className="border-r border-border">
                 <SidebarHeader className="h-14 border-b border-border justify-center px-4">
                     <div className="flex items-center gap-2 font-semibold text-sm tracking-wide">
@@ -131,9 +150,7 @@ export default function ChatPage() {
 
                 <SidebarContent>
                     <SidebarGroup>
-                        <SidebarGroupLabel className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                            Navigation
-                        </SidebarGroupLabel>
+                    
                         <SidebarGroupContent className="pt-1">
                             <SidebarMenu>
                                 <SidebarMenuItem>
@@ -152,7 +169,7 @@ export default function ChatPage() {
                                         onClick={() => setActiveTab("analytics")}
                                         className="gap-3 rounded-lg"
                                     >
-                                        <BarChart3 className="w-4 h-4 text-purple-400" />
+                                        <BarChart3 className="w-4 h-4 text-green-400" />
                                         <span>Schema & Analytics</span>
                                     </SidebarMenuButton>
                                 </SidebarMenuItem>
@@ -162,10 +179,10 @@ export default function ChatPage() {
                 </SidebarContent>
 
                 <SidebarFooter className="p-3 border-t border-border">
-                    <div className="p-3 rounded-xl bg-card border border-border text-xs text-muted-foreground flex items-center justify-between">
+                    <div className="p-3 rounded-2xl bg-card border border-border text-xs text-muted-foreground flex items-center justify-between">
                         <div className="flex items-center gap-2.5">
                             <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                            <span className="font-medium text-xs">Postgres Live</span>
+                            <span className="font-medium text-xs">Smart Assistant</span>
                         </div>
                         <Badge variant="outline" className="text-[10px] font-mono border-border">
                             Connected
@@ -181,7 +198,7 @@ export default function ChatPage() {
                 <header className="h-14 border-b border-border flex items-center justify-between px-6 bg-card/40 backdrop-blur shrink-0">
                     <div className="flex items-center gap-3">
                         <SidebarTrigger/>
-                        <Separator className="h-4" orientation="vertical"/>
+                     {/*   <Separator className="h-4" orientation="vertical"/>*/}
                         <Breadcrumb>
                             <BreadcrumbList>
                                 <BreadcrumbItem>
@@ -202,12 +219,9 @@ export default function ChatPage() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <Badge className="gap-1.5 text-[11px] font-normal py-1 px-2.5 rounded-lg" variant="secondary">
-                            <Sparkles className="w-3 h-3 text-green-500"/>
-                            Smart HR Insights
-                        </Badge>
-                        <Separator className="h-auto" orientation="vertical"/>
                         <ThemeToggle/>
+                        <Separator className="h-auto" orientation="vertical"/>
+                        <CircleUserRound className="bg-green-600 rounded-full text-white dark:bg-white dark:text-green-600"/>
                     </div>
                 </header>
 
@@ -238,7 +252,7 @@ export default function ChatPage() {
                                             type="button"
                                             variant="outline"
                                             onClick={handleClear}
-                                            className="h-12 px-5 rounded-xl border-border hover:bg-accent gap-2 font-medium"
+                                            className="h-12 px-5 rounded-2xl border-border hover:bg-accent gap-2 font-medium"
                                         >
                                             <RotateCcw className="w-4 h-4 text-muted-foreground" />
                                             New Question
@@ -246,7 +260,7 @@ export default function ChatPage() {
                                     ) : (
                                         <Button
                                             type="submit"
-                                            className="h-12 px-6 rounded-xl bg-primary text-primary-foreground hover:opacity-90 transition font-medium gap-2 shrink-0 shadow-sm"
+                                            className="h-12 px-6 rounded-2xl  text-primary-foreground hover:opacity-90 transition font-medium gap-2 shrink-0 shadow-sm"
                                         >
                                             <span>Ask Assistant</span>
                                             <Search className="w-3.5 h-3.5"/>
@@ -269,10 +283,6 @@ export default function ChatPage() {
                                             exit={{ opacity: 0 }}
                                             className="h-full flex flex-col flex-1 relative"
                                         >
-                                            {activeQuery.length > 0 && (
-                                                <QueryViewer activeQuery={activeQuery} inputValue={inputValue} />
-                                            )}
-
                                             {loading ? (
                                                 <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-20 flex flex-col items-center justify-center space-y-4 rounded-xl border border-border">
                                                     <Loader2 className="h-8 w-8 animate-spin text-green-400" />
@@ -289,7 +299,27 @@ export default function ChatPage() {
                                                     </p>
                                                 </div>
                                             ) : (
-                                                <Results results={results} chartConfig={chartConfig} columns={columns} />
+                                                <div className="flex-grow flex flex-col min-h-0">
+                                                    {(explanation || isExplaining) && (
+                                                        <div className="mb-4 p-4 rounded-xl bg-green-500/5 border border-green-500/10 text-card-foreground">
+                                                            <div className="flex items-center gap-2 mb-2 text-xs font-semibold text-green-500">
+                                                                <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                                                                <span>AI Summary</span>
+                                                            </div>
+                                                            <p className="text-sm leading-relaxed text-foreground/90 font-medium whitespace-pre-wrap">
+                                                                {explanation}
+                                                                {isExplaining && (
+                                                                    <span className="inline-flex gap-1 ml-1 items-center">
+                                                                        <span className="h-1.5 w-1.5 bg-green-500 rounded-full animate-bounce" />
+                                                                        <span className="h-1.5 w-1.5 bg-green-500 rounded-full animate-bounce [animation-delay:0.2s]" />
+                                                                        <span className="h-1.5 w-1.5 bg-green-500 rounded-full animate-bounce [animation-delay:0.4s]" />
+                                                                    </span>
+                                                                )}
+                                                            </p>
+                                                        </div>
+                                                    )}
+                                                    <Results results={results} chartConfig={chartConfig} columns={columns} />
+                                                </div>
                                             )}
                                         </motion.div>
                                     )}

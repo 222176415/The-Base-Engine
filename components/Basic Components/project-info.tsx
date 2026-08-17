@@ -1,5 +1,5 @@
 import { Info } from "lucide-react";
-import { Alert, AlertDescription } from "./ui/alert";
+import { Alert, AlertDescription } from "../ui/alert";
 import Link from "next/link";
 
 export const ProjectInfo = () => {
