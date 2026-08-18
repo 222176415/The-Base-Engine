@@ -1,11 +1,19 @@
 "use server";
 
 import { DEFAULT_MODEL, getOllamaModel } from "@/lib/ai";
-import { Config, Result } from "@/lib/types";
+import { Config, EmailDraft, EmailRecipient, EmailWorkflowResult, Result, SendEmailResult } from "@/lib/types";
 import { generateText, streamText } from "ai";
 import { createStreamableValue } from "@ai-sdk/rsc";
 import { Pool } from "pg";
+import { Resend } from "resend";
 import { z } from "zod";
+
+// ─── Model Assignments ────────────────────────────────────────────────────────
+// Model 1 (existing): DEFAULT_MODEL (qwen2.5-coder:1.5b) — used for SQL generation, chart config, streaming explanations
+// Model 2: ROUTER_MODEL   — lightweight classifier to detect email vs. data query intent
+// Model 3: DRAFTER_MODEL  — larger model for writing professional email copy
+const ROUTER_MODEL  = process.env.ROUTER_OLLAMA_MODEL  || "qwen2.5-coder:1.5b";
+const DRAFTER_MODEL = process.env.DRAFTER_OLLAMA_MODEL || "qwen2.5-coder:7b";
 
 const pool = new Pool({
     connectionString: process.env.POSTGRES_URL || process.env.DATABASE_URL,
@@ -345,5 +353,181 @@ Keep your response short (2-4 sentences max).`,
     } catch (e) {
         console.error("Error streaming explanation:", e);
         throw new Error("Failed to stream explanation");
+    }
+};
+
+// ─── Email Workflow ───────────────────────────────────────────────────────────
+
+/**
+ * Step 1 — Intent Router (Model 2: ROUTER_MODEL)
+ * Determines if the user wants to send an email or just query data.
+ * Uses tool-calling with a single `triggerEmailWorkflow` tool.
+ * Returns true if an email workflow should be triggered.
+ */
+export const detectEmailIntent = async (
+    input: string
+): Promise<boolean> => {
+    // Use a simple text classifier — more reliable than tool-calling with local models.
+    // The model must respond with exactly "EMAIL" or "DATA".
+    const { text } = await generateText({
+        model: getOllamaModel(ROUTER_MODEL),
+        system: `You are a strict intent classifier for an HR system.
+Classify whether the user's request is about sending an email/message to employees, or a data/report query.
+
+RESPOND WITH EXACTLY ONE WORD — no punctuation, no explanation:
+- "EMAIL" if the request is about emailing, messaging, notifying, or communicating with employees.
+- "DATA" if the request is a data query (headcount, salaries, reports, charts, etc.).`,
+        prompt: `Classify this request: "${input}"`,
+    });
+
+    return text.trim().toUpperCase().startsWith("EMAIL");
+};
+
+/**
+ * Step 2 — Email Workflow Generator (Models 2 + 3)
+ * - Uses ROUTER_MODEL to generate a SQL query targeting the right employees.
+ * - Uses DRAFTER_MODEL to write a professional email subject + body.
+ */
+export const generateEmailWorkflow = async (
+    input: string
+): Promise<EmailWorkflowResult> => {
+    const schema = await getPostgresSchema();
+    const schemaContext = formatSchemaForPrompt(schema);
+
+    // 2a. Generate the recipient SQL (ROUTER_MODEL — small, fast)
+    const { text: rawSql } = await generateText({
+        model: getOllamaModel(ROUTER_MODEL),
+        system: `You are a strict PostgreSQL generator for an HR system.
+Generate a SELECT query that returns employee first_name, last_name, and email for the target recipients described by the user.
+
+DATABASE SCHEMA:
+${schemaContext}
+
+CRITICAL RULES:
+- Always prefix tables with the schema name "employees" (e.g. employees.employee).
+- Return ONLY the columns: e.first_name, e.last_name, e.email from employees.employee aliased as "e".
+- Use JOINs only on valid foreign keys in the schema.
+- Output ONLY a single valid SELECT statement ending with a semicolon.`,
+        prompt: `Generate a SQL query to fetch the email recipients for this request: "${input}"`,
+    });
+
+    const recipientSql = cleanSQLOutput(rawSql);
+    let recipients: EmailRecipient[] = [];
+    try {
+        const rows = await runGenerateSQLQuery(recipientSql);
+        recipients = rows
+            .filter((r) => r.email)
+            .map((r) => ({
+                name: `${r.first_name ?? ""} ${r.last_name ?? ""}`.trim(),
+                email: String(r.email),
+            }));
+    } catch (e) {
+        console.error("Failed to fetch email recipients:", e);
+    }
+
+    // 2c. Draft the email (DRAFTER_MODEL — larger, better writing quality)
+    const EmailDraftSchema = z.object({
+        subject: z.string().describe("Concise professional email subject line"),
+        body: z.string().describe("Full email body in plain text, professional and friendly"),
+    });
+
+    const { text: draftRaw } = await generateText({
+        model: getOllamaModel(DRAFTER_MODEL),
+        system: `You are an expert HR communications writer.
+Draft a professional, concise, and friendly internal company email based on the HR manager's instruction.
+Do NOT include placeholders like [Your Name] — sign off simply as "HR Team".
+Respond ONLY with valid JSON matching this structure: { "subject": "...", "body": "..." }`,
+        prompt: `HR instruction: "${input}"\n\nDraft the email:`,
+    });
+
+    let draft: EmailDraft = { subject: "HR Communication", body: draftRaw };
+    try {
+        const parsed = EmailDraftSchema.parse(JSON.parse(cleanJSONOutput(draftRaw)));
+        draft = { subject: parsed.subject, body: parsed.body };
+    } catch {
+        // If JSON parse fails, use a safe fallback — body is the raw text
+        draft = { subject: "HR Communication", body: draftRaw };
+    }
+
+    return {
+        type: "email",
+        draft,
+        recipients,
+        sqlQuery: recipientSql,
+    };
+};
+
+/**
+ * Step 3 — Send Emails via Resend (or mock fallback)
+ * Called only AFTER the user approves the draft in the UI.
+ */
+export const sendEmailsAction = async (
+    draft: EmailDraft,
+    recipients: EmailRecipient[]
+): Promise<SendEmailResult> => {
+    const apiKey = process.env.RESEND_API_KEY;
+    const fromEmail = process.env.RESEND_FROM_EMAIL || "hr@yourdomain.com";
+    const isPreview = !apiKey || apiKey === "your_resend_api_key";
+
+    if (isPreview) {
+        // Mock mode — log and return without actually sending
+        console.log("[MOCK EMAIL] Subject:", draft.subject);
+        console.log("[MOCK EMAIL] Body:", draft.body);
+        console.log("[MOCK EMAIL] Recipients:", recipients.map((r) => r.email).join(", "));
+        return { sent: 0, failed: 0, recipients, preview: true };
+    }
+
+    const resend = new Resend(apiKey);
+    let sent = 0;
+    let failed = 0;
+
+    // Send individually so each recipient gets a personalised copy
+    for (const recipient of recipients) {
+        try {
+            await resend.emails.send({
+                from: fromEmail,
+                to: recipient.email,
+                subject: draft.subject,
+                text: `Hi ${recipient.name},\n\n${draft.body}\n\nKind regards,\nHR Team`,
+            });
+            sent++;
+        } catch (e) {
+            console.error(`Failed to send to ${recipient.email}:`, e);
+            failed++;
+        }
+    }
+
+    return { sent, failed, recipients, preview: false };
+};
+
+/**
+ * Step 4 — Stream a confirmation summary after emails are sent
+ */
+export const streamEmailConfirmation = async (
+    draft: EmailDraft,
+    result: SendEmailResult
+) => {
+    try {
+        const stream = createStreamableValue("");
+
+        (async () => {
+            const { textStream } = await streamText({
+                model: getOllamaModel(ROUTER_MODEL),
+                system: `You are an HR system assistant. Provide a very brief (2-3 sentence) friendly confirmation of the email delivery action. Do not be technical.`,
+                prompt: result.preview
+                    ? `An email draft with subject "${draft.subject}" was prepared for ${result.recipients.length} employee(s). No emails were actually sent because the email service is in preview/mock mode. Summarise this for the HR user.`
+                    : `An email with subject "${draft.subject}" was sent to ${result.sent} employee(s). ${result.failed > 0 ? `${result.failed} failed to deliver.` : "All emails delivered successfully."} Summarise this for the HR user.`,
+            });
+
+            for await (const delta of textStream) {
+                stream.update(delta);
+            }
+            stream.done();
+        })();
+
+        return { output: stream.value };
+    } catch (e) {
+        console.error("Error streaming email confirmation:", e);
+        throw new Error("Failed to stream email confirmation");
     }
 };

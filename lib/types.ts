@@ -38,3 +38,29 @@ export const configSchema = z
     .describe("Chart configuration object");
 
 export type Config = z.infer<typeof configSchema>;
+
+// ─── Email Workflow Types ────────────────────────────────────────────────────
+
+export type EmailRecipient = {
+    name: string;
+    email: string;
+};
+
+export type EmailDraft = {
+    subject: string;
+    body: string;
+};
+
+export type EmailWorkflowResult = {
+    type: "email";
+    draft: EmailDraft;
+    recipients: EmailRecipient[];
+    sqlQuery: string;
+};
+
+export type SendEmailResult = {
+    sent: number;
+    failed: number;
+    recipients: EmailRecipient[];
+    preview: boolean; // true when running in mock/fallback mode
+};

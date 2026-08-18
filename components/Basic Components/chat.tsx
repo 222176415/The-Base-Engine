@@ -5,12 +5,15 @@ import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import {
     generateChartConfig,
-    generateQuery, generateQueryWithRetry,
-    runGenerateSQLQuery,
+    generateQueryWithRetry,
     streamExplanation,
+    detectEmailIntent,
+    generateEmailWorkflow,
+    sendEmailsAction,
+    streamEmailConfirmation,
 } from "@/app/route/actions";
 import { readStreamableValue } from "@ai-sdk/rsc";
-import { Config, Result } from "@/lib/types";
+import { Config, EmailDraft, EmailRecipient, EmailWorkflowResult, Result, SendEmailResult } from "@/lib/types";
 
 import {
     Sidebar,
@@ -18,7 +21,6 @@ import {
     SidebarFooter,
     SidebarGroup,
     SidebarGroupContent,
-    SidebarGroupLabel,
     SidebarHeader,
     SidebarMenu,
     SidebarMenuButton,
@@ -45,22 +47,32 @@ import {
     MessageSquareText,
     BarChart3,
     Database,
-    Send,
     RotateCcw,
     Sparkles,
     ChevronRight,
-    Terminal, Search, User, CircleUserRound,
+    Terminal,
+    Search,
+    CircleUserRound,
+    Mail,
+    Send,
+    Users,
+    CheckCircle2,
+    XCircle,
+    ChevronDown,
+    ChevronUp,
 } from "lucide-react";
 import { toast } from "sonner";
 
 // Custom Components
 import { SuggestedQueries } from "@/components/Basic Components/suggested-queries";
-import { QueryViewer } from "@/components/Basic Components/query-viewer";
 import { Results } from "@/components/Basic Components/results";
-import {ThemeToggle} from "@/components/Basic Components/theme-toggle";
+import { ThemeToggle } from "@/components/Basic Components/theme-toggle";
+
+type ActiveTab = "chat" | "analytics" | "email-center";
 
 export default function ChatPage() {
-    const [activeTab, setActiveTab] = useState<"chat" | "analytics">("chat");
+    // ─── Chat tab state ─────────────────────────────────────────────────────
+    const [activeTab, setActiveTab] = useState<ActiveTab>("chat");
     const [inputValue, setInputValue] = useState("");
     const [submitted, setSubmitted] = useState(false);
     const [results, setResults] = useState<Result[]>([]);
@@ -72,34 +84,41 @@ export default function ChatPage() {
     const [explanation, setExplanation] = useState<string>("");
     const [isExplaining, setIsExplaining] = useState(false);
 
+    // ─── Email Center state ─────────────────────────────────────────────────
+    const [emailInput, setEmailInput] = useState("");
+    const [emailLoading, setEmailLoading] = useState(false);
+    const [emailLoadingMsg, setEmailLoadingMsg] = useState("");
+    const [emailWorkflow, setEmailWorkflow] = useState<EmailWorkflowResult | null>(null);
+    const [draftSubject, setDraftSubject] = useState("");
+    const [draftBody, setDraftBody] = useState("");
+    const [isSendingEmails, setIsSendingEmails] = useState(false);
+    const [sendResult, setSendResult] = useState<SendEmailResult | null>(null);
+    const [recipientsExpanded, setRecipientsExpanded] = useState(false);
+    const [emailConfirmation, setEmailConfirmation] = useState("");
+    const [isStreamingConfirmation, setIsStreamingConfirmation] = useState(false);
+
+    // ─── Chat tab handlers ──────────────────────────────────────────────────
     const handleSubmit = async (suggestion?: string) => {
         const question = suggestion ?? inputValue;
         if (inputValue.length === 0 && !suggestion) return;
         clearExistingData();
-        if (question.trim()) {
-            setSubmitted(true);
-        }
+        if (question.trim()) setSubmitted(true);
         setLoading(true);
         setLoadingStep(1);
         setActiveQuery("");
 
         try {
-            // Replaces separate generateQuery & runGenerateSQLQuery calls
             const { query, rows } = await generateQueryWithRetry(question);
-
             setActiveQuery(query);
             const cols = rows.length > 0 ? Object.keys(rows[0]) : [];
             setResults(rows);
             setColumns(cols);
 
-            // Generate chart configuration
             const generation = await generateChartConfig(rows, question);
             setChartConfig(generation.config);
 
-            // Turn off loading once results are fetched so table/charts display
             setLoading(false);
 
-            // Stream brief summary/explanation
             if (rows.length > 0) {
                 setIsExplaining(true);
                 const { output } = await streamExplanation(question, rows);
@@ -114,6 +133,7 @@ export default function ChatPage() {
             setLoading(false);
         }
     };
+
     const handleSuggestionClick = async (suggestion: string) => {
         setInputValue(suggestion);
         setActiveTab("chat");
@@ -135,9 +155,91 @@ export default function ChatPage() {
         clearExistingData();
     };
 
+    // ─── Email Center handlers ──────────────────────────────────────────────
+    const handleEmailGenerate = async () => {
+        if (!emailInput.trim()) return;
+        setEmailLoading(true);
+        setEmailWorkflow(null);
+        setSendResult(null);
+        setEmailConfirmation("");
+        setDraftSubject("");
+        setDraftBody("");
+
+        try {
+            setEmailLoadingMsg("Understanding your request…");
+            const isEmail = await detectEmailIntent(emailInput);
+
+            if (!isEmail) {
+                toast.error("This doesn't look like an email request. Try phrasing it like: 'Email all Finance employees to attend a meeting at 10am'.");
+                setEmailLoading(false);
+                return;
+            }
+
+            setEmailLoadingMsg("Finding matching employees…");
+            const workflow = await generateEmailWorkflow(emailInput);
+            setEmailWorkflow(workflow);
+            setDraftSubject(workflow.draft.subject);
+            setDraftBody(workflow.draft.body);
+
+            if (workflow.recipients.length === 0) {
+                toast.warning("No matching employees found. The email draft is ready but there are no recipients.");
+            }
+        } catch (e: any) {
+            toast.error(e.message || "Failed to generate email workflow.");
+        } finally {
+            setEmailLoading(false);
+            setEmailLoadingMsg("");
+        }
+    };
+
+    const handleApproveSend = async () => {
+        if (!emailWorkflow) return;
+        setIsSendingEmails(true);
+
+        try {
+            const draft: EmailDraft = { subject: draftSubject, body: draftBody };
+            const result = await sendEmailsAction(draft, emailWorkflow.recipients);
+            setSendResult(result);
+
+            if (result.preview) {
+                toast.info("Running in preview mode — no emails were actually sent. Add a RESEND_API_KEY to .env to enable live sending.");
+            } else {
+                toast.success(`${result.sent} email(s) sent successfully!`);
+            }
+
+            // Stream confirmation
+            setIsStreamingConfirmation(true);
+            const { output } = await streamEmailConfirmation(draft, result);
+            for await (const delta of readStreamableValue(output)) {
+                setEmailConfirmation((prev) => prev + delta);
+            }
+            setIsStreamingConfirmation(false);
+        } catch (e: any) {
+            toast.error(e.message || "Failed to send emails.");
+        } finally {
+            setIsSendingEmails(false);
+        }
+    };
+
+    const handleCancelEmail = () => {
+        setEmailWorkflow(null);
+        setSendResult(null);
+        setEmailConfirmation("");
+        setDraftSubject("");
+        setDraftBody("");
+        setEmailInput("");
+    };
+
+    // ─── Breadcrumb label ───────────────────────────────────────────────────
+    const breadcrumbLabel =
+        activeTab === "chat" ? "HR Assistant"
+        : activeTab === "email-center" ? "Email Center"
+        : "Workforce Reports";
+
+    // ─── Render ─────────────────────────────────────────────────────────────
     return (
         <div className="flex h-screen w-full bg-background text-foreground overflow-hidden">
-    
+
             <Sidebar variant="inset" className="border-r border-border">
                 <SidebarHeader className="h-14 border-b border-border justify-center px-4">
                     <div className="flex items-center gap-2 font-semibold text-sm tracking-wide">
@@ -150,7 +252,6 @@ export default function ChatPage() {
 
                 <SidebarContent>
                     <SidebarGroup>
-                    
                         <SidebarGroupContent className="pt-1">
                             <SidebarMenu>
                                 <SidebarMenuItem>
@@ -170,7 +271,17 @@ export default function ChatPage() {
                                         className="gap-3 rounded-lg"
                                     >
                                         <BarChart3 className="w-4 h-4 text-green-400" />
-                                        <span>Schema & Analytics</span>
+                                        <span>Schema &amp; Analytics</span>
+                                    </SidebarMenuButton>
+                                </SidebarMenuItem>
+                                <SidebarMenuItem>
+                                    <SidebarMenuButton
+                                        isActive={activeTab === "email-center"}
+                                        onClick={() => setActiveTab("email-center")}
+                                        className="gap-3 rounded-lg"
+                                    >
+                                        <Mail className="w-4 h-4 text-green-400" />
+                                        <span>Email Center</span>
                                     </SidebarMenuButton>
                                 </SidebarMenuItem>
                             </SidebarMenu>
@@ -192,13 +303,12 @@ export default function ChatPage() {
                 <SidebarRail />
             </Sidebar>
 
-            {/* 2. Main Content Area */}
+            {/* Main Content Area */}
             <div className="flex-1 flex flex-col h-full overflow-hidden bg-background">
                 {/* Header Navbar */}
                 <header className="h-14 border-b border-border flex items-center justify-between px-6 bg-card/40 backdrop-blur shrink-0">
                     <div className="flex items-center gap-3">
-                        <SidebarTrigger/>
-                     {/*   <Separator className="h-4" orientation="vertical"/>*/}
+                        <SidebarTrigger />
                         <Breadcrumb>
                             <BreadcrumbList>
                                 <BreadcrumbItem>
@@ -207,29 +317,29 @@ export default function ChatPage() {
                                     </Link>
                                 </BreadcrumbItem>
                                 <BreadcrumbSeparator>
-                                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground"/>
+                                    <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />
                                 </BreadcrumbSeparator>
                                 <BreadcrumbItem>
                                     <BreadcrumbPage className="text-xs font-semibold">
-                                        {activeTab === "chat" ? "HR Assistant" : "Workforce Reports"}
+                                        {breadcrumbLabel}
                                     </BreadcrumbPage>
                                 </BreadcrumbItem>
                             </BreadcrumbList>
                         </Breadcrumb>
                     </div>
-
                     <div className="flex items-center gap-2">
-                        <ThemeToggle/>
-                        <Separator className="h-auto" orientation="vertical"/>
-                        <CircleUserRound className="bg-green-600 rounded-full text-white dark:bg-white dark:text-green-600"/>
+                        <ThemeToggle />
+                        <Separator className="h-auto" orientation="vertical" />
+                        <CircleUserRound className="bg-green-600 rounded-full text-white dark:bg-white dark:text-green-600" />
                     </div>
                 </header>
 
                 {/* Main Content Body */}
                 <main className="flex-1 overflow-y-auto p-6 md:p-8">
-                    {activeTab === "chat" ? (
-                        <div className="max-w-4xl mx-auto w-full flex flex-col h-full">
-                            {/* Input Query Bar */}
+
+                    {/* ── AI Database Chat ── */}
+                    {activeTab === "chat" && (
+                        <div className=" w-full flex flex-col h-full">
                             <form
                                 onSubmit={async (e) => {
                                     e.preventDefault();
@@ -260,17 +370,15 @@ export default function ChatPage() {
                                     ) : (
                                         <Button
                                             type="submit"
-                                            className="h-12 px-6 rounded-2xl  text-primary-foreground hover:opacity-90 transition font-medium gap-2 shrink-0 shadow-sm"
+                                            className="h-12 px-6 rounded-2xl text-primary-foreground hover:opacity-90 transition font-medium gap-2 shrink-0 shadow-sm"
                                         >
                                             <span>Ask Assistant</span>
-                                            <Search className="w-3.5 h-3.5"/>
+                                            <Search className="w-3.5 h-3.5" />
                                         </Button>
                                     )}
                                 </div>
-                       
                             </form>
 
-                            {/* Main Content Container */}
                             <div className="flex-1 flex flex-col min-h-[450px]">
                                 <AnimatePresence mode="wait">
                                     {!submitted ? (
@@ -326,14 +434,15 @@ export default function ChatPage() {
                                 </AnimatePresence>
                             </div>
                         </div>
-                    ) : (
-                        /* Schema & Analytics Tab */
-                        <div className="max-w-5xl mx-auto w-full">
+                    )}
+
+                    {/* ── Schema & Analytics ── */}
+                    {activeTab === "analytics" && (
+                        <div className="w-full">
                             <div className="mb-8">
-                                <h2 className="text-2xl font-semibold tracking-tight">Workforce Analytics & Metadata</h2>
+                                <h2 className="text-2xl font-semibold tracking-tight">Workforce Analytics &amp; Metadata</h2>
                                 <p className="text-sm text-muted-foreground mt-1">System metrics derived from live PostgreSQL tables.</p>
                             </div>
-
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                                 <div className="p-6 rounded-2xl bg-card border border-border">
                                     <div className="flex items-center gap-2 text-green-400 mb-2 font-medium text-sm">
@@ -352,6 +461,224 @@ export default function ChatPage() {
                             </div>
                         </div>
                     )}
+
+                    {/* ── Email Center ── */}
+                    {activeTab === "email-center" && (
+                        <div className=" w-full">
+                            <div className="mb-6">
+                                <h2 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+                                    <Mail className="w-5 h-5 text-green-400" />
+                                    Email Center
+                                </h2>
+                                <p className="text-sm text-muted-foreground mt-1">
+                                    Describe who you want to email and what to say — the assistant will draft and send it for you.
+                                </p>
+                            </div>
+
+                            {/* Compose instruction */}
+                            {!emailWorkflow && !sendResult && (
+                                <div className="p-6 rounded-2xl bg-card border border-border mb-6">
+                                    <p className="text-xs font-semibold text-muted-foreground mb-3 uppercase tracking-wider">Campaign Instruction</p>
+                                    <div className="flex gap-3">
+                                        <Input
+                                            placeholder='e.g. "Email all Finance employees to attend a meeting at 10am today"'
+                                            value={emailInput}
+                                            onChange={(e) => setEmailInput(e.target.value)}
+                                            onKeyDown={(e) => e.key === "Enter" && handleEmailGenerate()}
+                                            className="h-12 bg-background border-border rounded-xl px-4 text-sm focus-visible:ring-blue-500/30"
+                                            disabled={emailLoading}
+                                        />
+                                        <Button
+                                            onClick={handleEmailGenerate}
+                                            disabled={emailLoading || !emailInput.trim()}
+                                            className="h-12 px-5 rounded-xl gap-2 bg-blue-600 hover:bg-blue-700 text-white shrink-0"
+                                        >
+                                            {emailLoading ? (
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                            ) : (
+                                                <Sparkles className="w-4 h-4" />
+                                            )}
+                                            {emailLoading ? "Working…" : "Draft Email"}
+                                        </Button>
+                                    </div>
+                                    {emailLoading && (
+                                        <p className="text-xs text-muted-foreground mt-3 flex items-center gap-2">
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                            {emailLoadingMsg}
+                                        </p>
+                                    )}
+                                    <div className="mt-4 space-y-1.5">
+                                        {[
+                                            "Email Themba that we're giving him a 10% salary increase",
+                                            "Email all employees earning more than R20,000 to submit their pay slips to HR",
+                                            "All employees should stop using the microwave today due to power shortages",
+                                            "Employees in Finance should attend a meeting at 10am today",
+                                        ].map((eg) => (
+                                            <button
+                                                key={eg}
+                                                onClick={() => setEmailInput(eg)}
+                                                className="block w-full text-left text-xs text-muted-foreground hover:text-foreground transition px-3 py-2 rounded-lg hover:bg-accent"
+                                            >
+                                                ↳ {eg}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Draft approval panel */}
+                            {emailWorkflow && !sendResult && (
+                                <motion.div
+                                    initial={{ opacity: 0, y: 8 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    className="space-y-4"
+                                >
+                                    {/* Subject */}
+                                    <div className="p-5 rounded-2xl bg-card border border-border">
+                                        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block mb-2">
+                                            Email Subject
+                                        </label>
+                                        <Input
+                                            value={draftSubject}
+                                            onChange={(e) => setDraftSubject(e.target.value)}
+                                            className="bg-background border-border text-sm"
+                                        />
+                                    </div>
+
+                                    {/* Body */}
+                                    <div className="p-5 rounded-2xl bg-card border border-border">
+                                        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block mb-2">
+                                            Email Body
+                                        </label>
+                                        <textarea
+                                            value={draftBody}
+                                            onChange={(e) => setDraftBody(e.target.value)}
+                                            rows={8}
+                                            className="w-full bg-background border border-border rounded-lg px-4 py-3 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/30 text-foreground"
+                                        />
+                                    </div>
+
+                                    {/* Recipients */}
+                                    <div className="p-5 rounded-2xl bg-card border border-border">
+                                        <button
+                                            onClick={() => setRecipientsExpanded((v) => !v)}
+                                            className="flex items-center justify-between w-full"
+                                        >
+                                            <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                                                <Users className="w-3.5 h-3.5" />
+                                                Recipients ({emailWorkflow.recipients.length})
+                                            </div>
+                                            {recipientsExpanded
+                                                ? <ChevronUp className="w-4 h-4 text-muted-foreground" />
+                                                : <ChevronDown className="w-4 h-4 text-muted-foreground" />
+                                            }
+                                        </button>
+                                        {recipientsExpanded && (
+                                            <div className="mt-3 divide-y divide-border max-h-48 overflow-y-auto rounded-lg border border-border">
+                                                {emailWorkflow.recipients.length === 0 ? (
+                                                    <p className="text-sm text-muted-foreground p-3">No matching recipients found.</p>
+                                                ) : (
+                                                    emailWorkflow.recipients.map((r, i) => (
+                                                        <div key={i} className="flex items-center justify-between px-3 py-2.5 text-sm hover:bg-accent/50 transition">
+                                                            <span className="font-medium">{r.name}</span>
+                                                            <span className="text-muted-foreground text-xs font-mono">{r.email}</span>
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Actions */}
+                                    <div className="flex gap-3">
+                                        <Button
+                                            onClick={handleApproveSend}
+                                            disabled={isSendingEmails || emailWorkflow.recipients.length === 0}
+                                            className="flex-1 h-12 gap-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-medium"
+                                        >
+                                            {isSendingEmails ? (
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                            ) : (
+                                                <Send className="w-4 h-4" />
+                                            )}
+                                            {isSendingEmails ? "Sending…" : "Approve & Send"}
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            onClick={handleCancelEmail}
+                                            className="h-12 px-6 rounded-xl border-border hover:bg-accent font-medium"
+                                        >
+                                            <XCircle className="w-4 h-4 mr-2 text-muted-foreground" />
+                                            Cancel
+                                        </Button>
+                                    </div>
+                                </motion.div>
+                            )}
+
+                            {/* Post-send confirmation */}
+                            {sendResult && (
+                                <motion.div
+                                    initial={{ opacity: 0, y: 8 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    className="space-y-4"
+                                >
+                                    {/* Status cards */}
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div className="p-5 rounded-2xl bg-green-500/5 border border-green-500/20 flex items-center gap-3">
+                                            <CheckCircle2 className="w-7 h-7 text-green-500 shrink-0" />
+                                            <div>
+                                                <p className="text-2xl font-bold text-green-500">{sendResult.preview ? "–" : sendResult.sent}</p>
+                                                <p className="text-xs text-muted-foreground">{sendResult.preview ? "Preview mode" : "Sent successfully"}</p>
+                                            </div>
+                                        </div>
+                                        <div className="p-5 rounded-2xl bg-card border border-border flex items-center gap-3">
+                                            <Users className="w-7 h-7 text-blue-400 shrink-0" />
+                                            <div>
+                                                <p className="text-2xl font-bold">{sendResult.recipients.length}</p>
+                                                <p className="text-xs text-muted-foreground">Total recipients</p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {sendResult.preview && (
+                                        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-sm text-amber-600 dark:text-amber-400">
+                                            <strong>Preview mode:</strong> Set a valid <code className="font-mono text-xs bg-amber-500/10 px-1 rounded">RESEND_API_KEY</code> in your <code className="font-mono text-xs bg-amber-500/10 px-1 rounded">.env</code> to enable live sending.
+                                        </div>
+                                    )}
+
+                                    {/* Streamed confirmation */}
+                                    {(emailConfirmation || isStreamingConfirmation) && (
+                                        <div className="p-4 rounded-xl bg-blue-500/5 border border-blue-500/10">
+                                            <div className="flex items-center gap-2 mb-2 text-xs font-semibold text-blue-500">
+                                                <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                                                <span>AI Confirmation</span>
+                                            </div>
+                                            <p className="text-sm leading-relaxed text-foreground/90 whitespace-pre-wrap">
+                                                {emailConfirmation}
+                                                {isStreamingConfirmation && (
+                                                    <span className="inline-flex gap-1 ml-1 items-center">
+                                                        <span className="h-1.5 w-1.5 bg-blue-500 rounded-full animate-bounce" />
+                                                        <span className="h-1.5 w-1.5 bg-blue-500 rounded-full animate-bounce [animation-delay:0.2s]" />
+                                                        <span className="h-1.5 w-1.5 bg-blue-500 rounded-full animate-bounce [animation-delay:0.4s]" />
+                                                    </span>
+                                                )}
+                                            </p>
+                                        </div>
+                                    )}
+
+                                    <Button
+                                        variant="outline"
+                                        onClick={handleCancelEmail}
+                                        className="w-full h-11 rounded-xl border-border hover:bg-accent font-medium gap-2"
+                                    >
+                                        <Mail className="w-4 h-4" />
+                                        Compose New Email
+                                    </Button>
+                                </motion.div>
+                            )}
+                        </div>
+                    )}
+
                 </main>
             </div>
         </div>
